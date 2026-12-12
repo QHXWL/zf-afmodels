@@ -12,7 +12,8 @@
  *
  * Safety rules (see README.md):
  *   - Only writes when the DRAM region CRC equals the stock CRC (or bytes this
- *     module wrote earlier this session). Anything else is left alone.
+ *     module wrote earlier this session; QDATA also accepts the loader-patched
+ *     form and runtime-mutated forms proven by sample). Anything else is left alone.
  *   - Every card file is fully validated (header, size, CRC32, EOF) before the
  *     first byte reaches the work area; after writing, the region is cleaned
  *     to PoC and re-CRC'd. A failed verify restores stock from SPI-NOR.
@@ -112,10 +113,17 @@ static ZfSel sel;
 static uint32_t sel_pass_pending;      /* pass mask to run after a save completes (0 = none) */
 
 static void sel_load_done(void) {
-    uint32_t v;
+    uint32_t v, bird_v = 0u, has_bird = 0u, has_auto = 0u;
+    if (sel.rd_n && zf_sel_kv(&sel, "auto", &v)) has_auto = 1u;
+    if (has_auto && v < AUTO_VARIANT_COUNT) auto_variant = v;
     if (sel.rd_n && zf_sel_kv(&sel, "opt", &v) && v <= 1u) want_opt = v;
-    if (sel.rd_n && zf_sel_kv(&sel, "bird", &v) && v < BIRD_VARIANT_COUNT) bird_variant = v;
-    if (sel.rd_n && zf_sel_kv(&sel, "auto", &v) && v < AUTO_VARIANT_COUNT) auto_variant = v;
+    if (sel.rd_n && zf_sel_kv(&sel, "bird", &bird_v)) has_bird = 1u;
+    if (has_bird) {
+        if (!has_auto) {
+            /* legacy Dec-04 file (no auto= key): bird order was [V3, V2] */
+            bird_variant = bird_v == 0u ? 1u : bird_v == 1u ? 2u : 0u;
+        } else if (bird_v < BIRD_VARIANT_COUNT) bird_variant = bird_v;
+    }
     if (sel.rd_n && zf_sel_kv(&sel, "face", &v) && v < 2u) face_variant = v;
 }
 static uint32_t sel_format(char *out, uint32_t cap) {
@@ -232,8 +240,8 @@ static uint32_t is_refiner(void) { return M()->kind == ZF_AFM_KIND_REFINER; }
 static uint32_t is_arm64(void) { return M()->kind == ZF_AFM_KIND_ARM64; }
 static uint32_t is_validate_only(void) { return M()->kind >= ZF_AFM_KIND_REFINER; }
 static uint32_t is_qdata(void) { return M()->kind == ZF_AFM_KIND_QDATA; }
-/* DSP loader patches seg_base+0x38 with the segment's DSP-view self-address
- * (VA - 0xA0000000 + 0x42000000), verified on HW 2026-12-12 (#393). */
+/* DSP loader/job init patches seg_base+0x38 with the segment's DSP-view
+ * self-address (uint32_t)VA + 0x40000000, verified on HW 2026-12-12 (#393). */
 static uint32_t qpatch_word(const ZfAfmModel *m, uint32_t seg_base) {
     /* DSP-view self-address: (uint32_t)ARM_VA + 0x40000000 (HW-verified, #393) */
     return (uint32_t)(qdata_base + m->dst_off + seg_base) + 0x40000000u;
@@ -413,6 +421,8 @@ static void finish_model(uint32_t status) {
 static void start_detect(uint32_t purpose) {
     crc_init();
     det_purpose = purpose; det_pos = 0u; det_crc = 0xFFFFFFFFu;
+    if (purpose == DET_STOCK_EXPECT) stock_samp_ok = 0u;
+    else det_samp_ok = 0u;
     det_src_base = (purpose == DET_STOCK_EXPECT) ? M()->nor_va : ms[cur].dst;
     stage = S_DET_COPY;
 }
@@ -434,6 +444,7 @@ static void start_watch_setup(void) {
 }
 static void start_file(void) {
     crc_init();
+    file_samp_ok = 0u;
     f_variant = variant_of(cur);
     f_total = file_total(); f_pos = 0u; f_err = 0u; f_crc = 0xFFFFFFFFu; f_expect_crc = 0u;
     stage = S_F_PATH;
