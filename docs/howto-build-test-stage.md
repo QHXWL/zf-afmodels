@@ -19,6 +19,12 @@ is the shorter path.
 
 ## Build
 
+> **One-command path:** `./install.sh` from the repo root pulls the parent
+> repo (YCX81/expeed7-models, sparse), stages + builds, runs the test
+> suite, and with `--card=/Volumes/<card>` also installs module + weights
+> to the card. The manual steps below are exactly what it runs.
+
+
 The Fenestra builder requires in-tree source and output directories, so
 stage `src/` into the Fenestra tree first (same pattern as the other
 QHXWL module repos):

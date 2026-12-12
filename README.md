@@ -162,6 +162,8 @@ These points have not been verified yet:
 
 ## Build and test
 
+**Quick path:** `./install.sh` pulls the parent repo (YCX81/expeed7-models, sparse), builds, tests, and optionally installs to a card (`--card=/Volumes/<card>`).
+
 Requires a Fenestra Zf tree (for `host/build_sdk_module.py` and SDK headers;
 default `../zf-fw/repos/fenestra/Fenestra-link81`, override with
 `FENESTRA_LINK81`) and the stock Zf C3.01 EG (override with `--eg`/`ZF_EG`).

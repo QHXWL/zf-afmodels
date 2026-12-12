@@ -5,3 +5,4 @@ __pycache__/
 # model weights are never bundled (supplied by the user from the expeed7-models fork)
 *.BIN
 *.bin
+.weights/
