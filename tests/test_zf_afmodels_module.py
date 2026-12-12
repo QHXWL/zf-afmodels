@@ -37,7 +37,7 @@ CARD_FILES = {
     'LAND5MDL.BIN': 'arm64/LAND5MDL.BIN', 'FACEMDL_A1A.BIN': 'arm64/FACEMDL_A1A.BIN',
 }
 SCENARIOS = ('apply', 'small', 'bird_v2', 'auto_v1', 'badslot', 'badrefiner', 'qdata_lazy',
-             'qdata_mutated', 'stock_toggle', 'watchdog', 'badfile',
+             'qdata_mutated', 'qdata_jobinit', 'stock_toggle', 'watchdog', 'badfile',
              'longfile', 'badqdata', 'nofile', 'unknown', 'notloaded', 'stop', 'mismatch')
 
 
@@ -95,6 +95,14 @@ class ZfAfModelsTest(unittest.TestCase):
                                          capture_output=True, text=True, timeout=300)
                     self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
                     self.assertIn('PASS ' + scenario, run.stdout)
+            # STOP (power-off) injected throughout the boot pass
+            card = _card(tmp, 'stop_at')
+            for at in range(1, 1500, 11):
+                scenario = f'stop_at:{at}'
+                with self.subTest(scenario=scenario):
+                    run = subprocess.run([str(exe), str(EG), str(card), scenario],
+                                         capture_output=True, text=True, timeout=300)
+                    self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
 
     def test_wlm_build(self):
         env = dict(os.environ)

@@ -70,19 +70,14 @@ word at +0x0C `== file size`, exact EOF.
 - PCNN row applies only if ResMap `loaded == 1` and the DRAM region CRC32
   equals the stock CRC or this module's earlier bytes; otherwise the row is
   left untouched (`RAM not stock (skipped)`).
-- QDATA rows use a **patched-form CRC gate**: the DSP loader patches one
-  word per segment at `seg_base+0x38` with the segment's DSP-view
-  self-address `(uint32_t)VA + 0x40000000` (file value 0; segment bases
-  ANI `0x33C0/0x41780/0xC4E00`, VEH `0x3100/0x414C0/0xC4700`). The gate
-  accepts either the NOR form or the patched form (job-init patch timing
-  varies); after writing, the module re-applies the patch words itself.
-- Runtime job-init also mutates tile-field words inside the QDATA data
-  sections (observed ANI band `0x2FC70–0x319EF`). A 64-byte sample at
-  file offset `0xE0000` (stock ≠ optimized there for both models)
-  disambiguates mutated-stock from mutated-optimized; mutated-applied is
-  re-baselined instead of failing.
-- After every write: cache clean to PoC + full re-CRC. Mismatch restores
-  stock bytes from SPI-NOR (then re-patches QDATA seg words) and verifies.
+- QDATA rows are handled as **weight ranges** only: the union of bytes any
+  shipped variant changes against stock (34 ranges in the generated header,
+  weights, bias and limits). The CRC gate, write, verify, restore and watchdog
+  use those ranges and nothing else. The camera writes its own addresses into
+  the rest of the loaded container (`seg+0x38`, tile command tables; observed
+  animal band `0x2FC70–0x319EF`), and the module never touches them.
+- After every write: cache clean to PoC + re-CRC. Mismatch restores stock
+  bytes from SPI-NOR and verifies.
 - Native helpers (firmware `memcpy 0x4123D580`, card open/read/close
   `0x402E661C/67EC/667C`) are used only after 16-byte preimage checks.
 
@@ -102,12 +97,14 @@ Status texts: `Optimized`, `Stock`, `No file (stock)`, `Bad file (stock kept)`,
 `Not loaded yet`, `RAM not stock (skipped)`, `Card I/O error`,
 `Address check failed`, `Verify failed -> stock`, `Restore FAILED`,
 `Validated (inactive)` (refiners), `Waiting`. A 2-second watchdog re-applies
-any model whose sampled DRAM words revert to stock.
+any model whose sampled DRAM words (inside the written areas) revert to stock.
 
 ## Package
 
 `zf-afmodels.wlm`, target `zf-c301`, identity
 `6891edd22d9a40042e4718480d29082682bbd12aea172c51f4f164b97f74fe08`
 (stock EG payload SHA-256 without CRC) — loads only on Zf C3.01 with the
-Fenestra link81 core. Current release: **v0.3.0, 23,450 B,
-SHA-256 `2f4a7f2e…`** (see `SHA256SUMS.txt` in the release).
+Fenestra link81 core. Current release: **v0.3.1, 23,094 B,
+SHA-256 `70c5ce21…`** (see `SHA256SUMS.txt` in the release). Releases before
+v0.3.1 copy whole `QDATA` files and can lock up the camera in Auto subject
+detection.

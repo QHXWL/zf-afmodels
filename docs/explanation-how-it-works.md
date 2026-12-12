@@ -21,7 +21,7 @@ safety (never write over memory whose provenance is unknown).
 ```
 card file (Z8M1) ──validate──▶ staging buffer ──memcpy──▶ DRAM work copy ──clean+CRC──▶ verified
                                     ▲                              │
-              stock CRC gate ───────┘        mismatch ──restore── NOR bytes + seg patches
+              stock CRC gate ───────┘        mismatch ──restore── NOR bytes
 ```
 
 1. **Generated model table.** `tools/generate_payload.py` derives every
@@ -29,39 +29,68 @@ card file (Z8M1) ──validate──▶ staging buffer ──memcpy──▶ DR
    anchor mismatch. Nothing is hand-copied from the Z8 (whose loaders,
    ResMap and DRAM pointers all differ — a verbatim port fails).
 2. **Whole-file validation before any write.** Card reads land in a staging
-   buffer (1.5 MiB, 64 KiB fallback); header fields, payload CRC and exact
+   buffer (1.5 MiB, no fallback); header fields, payload CRC and exact
    EOF are checked first. The Z8M1 payload is written behind the stock
    PCNNP header, which stays in DRAM untouched.
-3. **Writes only over known bytes.** A region is overwritten only if its
+3. **Writes only over known bytes.** An area is overwritten only if its
    CRC32 equals stock or this module's earlier bytes. Anything else is
-   left alone and reported — the module never guesses what unknown memory
-   contains.
+   left alone and reported.
 4. **Verify and restore.** After writing, the region is cache-cleaned and
    re-CRC'd; on mismatch the stock NOR bytes are restored and re-verified.
-   The menu's **Stock** choice and module STOP both restore.
+   The menu's **Stock** choice restores. Module STOP (power-off) writes nothing,
+   because the weights live in DRAM and the power-off wait is short.
 5. **Watchdog.** Firmware resume paths can re-copy stock weights from NOR.
-   Sampled DRAM words are compared every 2 s; reverted models re-apply.
+   Sampled words inside the written areas are compared every 2 s; reverted
+   models re-apply.
 
-### The QDATA seg-patch discovery
+### How Auto subject detection uses the models
 
-Hardware testing (2026-12-12) found QDATA rows stuck at `RAM not stock`
-while PCNN rows applied fine. Segment-level FXP2 reads showed the DSP
-loader patches one word per segment (`seg+0x38`) with the segment's
-DSP-view self-address `(uint32_t)VA + 0x40000000` after copying — so the
-DRAM copy's CRC never equals the NOR file CRC the module first used as its
-gate. Worse, those patch words are written by later job init, so at apply
-time the copy may still be in NOR form. The gate now computes the expected
-CRC in both forms (substituting the patch words), accepts either, and
-re-applies the patches itself after every write/restore.
+Auto does not use one of the `PCNN` networks to find animals and vehicles. It
+runs two NeuPro-S networks, animal and vehicle, from the two `QDATA` containers.
 
-A second hardware finding: job init also mutates tile-field words inside
-the QDATA data sections (observed ANI band `0x2FC70–0x319EF`, values like
-`0x60xxxxxx` pointers, regular 0x40 stride). That breaks exact-CRC
-verification for legitimately-applied models. The module therefore also
-captures a 64-byte discriminating sample (offset `0xE0000`, where stock and
-optimized bytes differ for both detectors) during detect and file passes:
-mutated-optimized is re-baselined as applied, mutated-stock still triggers
-a fresh apply.
+1. At start-up the DSP loader (`0x40C930E8`) copies each container from
+   SPI-NOR into the DSP area: vehicle at `[0x0A02F94210] + 0xC70000`, animal
+   at `+ 0xDF0000`.
+2. A container holds three segments. Each has, per layer, weights, bias,
+   output limits, shift and multiplier arrays, and a list of *tile commands*:
+   what the engine executes for one patch of the frame.
+3. While running, the camera writes into that same copy: each segment's own
+   address at `seg+0x38`, and working-buffer addresses (values like
+   `0x6023D600`) into the tile commands. Read from a Zf over USB.
+4. The engine works from this copy. That it re-reads the weights for every
+   frame is inferred from their size (about 1 MiB a network); it has not been
+   measured.
+
+So a loaded container is partly Nikon's data and partly the camera's live
+state. An earlier build copied the whole card file over it, which zeroed those
+addresses. That is the likely cause of the lagging subject box and lock-up
+seen on camera with that build; with the current design it stays smooth.
+
+### How new weights are inserted
+
+Only the byte ranges that some shipped variant changes against stock are
+touched: 34 ranges in the generated table, all weights, bias and limits, none
+overlapping a command table, register block or pointer table. Reading, writing,
+CRC checks, restore and the watchdog all use those ranges and nothing else.
+`PCNN` payloads are changed only in weight and bias data too, and the camera
+does not write into them, so they are copied whole.
+
+To use new weights:
+
+1. Keep the stock container's size and layout. Change only weight, bias and
+   limit values.
+2. Name the files `QDATA_ANI_V2.BIN` and `QDATA_VEH_V2.BIN` (or the v1 /
+   calibrated names) and put them in `FENESTRA/`.
+3. In the menu set **Detection models** to `Optimized` and pick **Auto models**.
+
+If your weights change bytes outside the current ranges, those bytes are not
+copied. Put the files in a directory and regenerate the table, which also
+refuses any range that would cover a command table:
+
+```sh
+python3 tools/generate_payload.py --eg eg2110_030100.bi \
+    --weights path/to/neupro_s --output src/zf_afmodels_payload.h
+```
 
 ### Why refiners are validate-only
 
@@ -85,10 +114,9 @@ functions; see the zf-fw research trace.
   running mid-copy can see half-old/half-new weights for one frame). No
   quiescence gate exists in stock firmware to wait for; the copy takes
   milliseconds.
-- **Exact CRC gates vs availability:** strict gates caused the QDATA
-  `RAM not stock` failure (loader-patched words). The patched-form and
-  sample-based gates are more permissive by exactly the transformations
-  firmware itself performs — no wider.
+- **What the CRC covers:** for `QDATA` it covers the written ranges only,
+  because the rest of the container changes while the camera runs. A wrong
+  base address would still fail the check, as over 900 KiB must match.
 - **QDATA payload CRC not pinned:** the optimized payload CRC cannot be
   derived from the stock EG, so QDATA files are checked by size, head-64
   CRC and EOF only. A same-size file with a stock header but wrong weights

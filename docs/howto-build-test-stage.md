@@ -67,10 +67,10 @@ python3 -m unittest tests.test_zf_afmodels_module -v
 ```
 
 18 host scenarios run against a simulated work/DSP area built from the real
-EG (apply, small staging buffer, bird/auto variants, bad slot word, bad
+EG (apply, no staging buffer, bird/auto variants, bad slot word, bad
 refiner, QDATA lazy-patch timing, QDATA runtime-mutated band, stock toggle,
 watchdog re-apply, corrupt/long files, short QDATA, missing file, unknown
-RAM, not-loaded, STOP restore, preimage mismatch), plus header-regen and
+RAM, not-loaded, STOP without writes, preimage mismatch), plus header-regen and
 `.wlm` build tests. Tests skip cleanly when EG/weights/toolchain are absent.
 
 ## Stage onto a card

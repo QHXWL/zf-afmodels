@@ -70,6 +70,10 @@ PCNN_MODELS = (
 )
 # (key, label, nor_va, bytes, dst offset from [QDATA_BASE_PTR], variant files)
 # Variant order = UI order; index 0 = v2 (upstream-recommended), 1 = v1, 2 = v1_cal.
+QDATA_GAP = 64   # merge changed runs closer than this
+# camera-written tile table observed on hardware in the loaded ANI container
+QDATA_BAND = ('ANI', 0x2FC70, 0x319F0)
+
 QDATA_MODELS = (
     ('qani', 'Auto animal', 0x41E4A730, 0x108770, 0xDF0000,
      ('QDATA_ANI_V2.BIN', 'QDATA_ANI.BIN', 'QDATA_ANI_CAL.BIN')),
@@ -145,9 +149,31 @@ def bl_target(eg: Eg, va: int) -> int:
     return va + 4 * imm
 
 
+def camera_tables(blob: bytes, seg_bases) -> list:
+    """(offset, size) of every tile command table, register block and tile pointer
+    table. The camera writes buffer addresses in this area while running."""
+    word = lambda off: struct.unpack_from('<I', blob, off)[0]
+    starts, layers = [], []
+    for base in seg_bases:
+        for i in range(word(base + 8)):
+            v = [word(base + 0x50 + 44 * i + 4 * k) for k in range(11)]
+            starts += [base + x for k, x in enumerate(v) if x and k not in (6, 9)]
+            layers.append((base, v[8], v[9], v[10]))
+    starts.sort()
+    out = []
+    for base, cmds, count, ptrs in layers:
+        end = next((x for x in starts if x > base + cmds), len(blob))
+        out += [(base + cmds, end - base - cmds), (base + ptrs, 8 * count)]
+        for t in range(count):
+            out += [(base + word(base + ptrs + 8 * t), 0x50), (base + word(base + ptrs + 8 * t + 4), 0x830)]
+    return out
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument('--eg', type=Path, default=DEFAULT_EG)
+    ap.add_argument('--weights', type=Path,
+                    default=HERE.parent / '.weights/expeed7-models/optimized_models/neupro_s')
     ap.add_argument('--output', type=Path, default=HERE / 'zf_afmodels_payload.h')
     args = ap.parse_args()
     eg = Eg(args.eg)
@@ -221,6 +247,34 @@ def main() -> None:
                            crc=zlib.crc32(blob) & 0xFFFFFFFF, variants=variants, seg_bases=seg_bases,
                            head_crc=zlib.crc32(blob[:0x40]) & 0xFFFFFFFF))
 
+    # QDATA write ranges: only bytes some variant changes against stock. The camera
+    # writes its own addresses into the loaded container (seg+0x38, tile tables),
+    # so the module must never copy the whole file over it.
+    qranges = []
+    for row in q_rows:
+        stock = eg.read(row['nor'], row['size'])
+        changed = set()
+        for name in row['variants']:
+            blob = (args.weights / name).read_bytes()
+            check(len(blob) == row['size'], f'{name} size')
+            changed.update(i for i in range(row['size']) if blob[i] != stock[i])
+        runs = []
+        for i in sorted(changed):
+            if runs and i - runs[-1][1] <= QDATA_GAP:
+                runs[-1][1] = i
+            else:
+                runs.append([i, i])
+        for a, b in runs:
+            for base in row['seg_bases']:
+                check(b < base + 0x38 or a >= base + 0x3C, f"{row['key']} range covers a self-address word")
+            if row['key'] == QDATA_BAND[0]:
+                check(b < QDATA_BAND[1] or a >= QDATA_BAND[2], 'range covers the camera-written table')
+        for start, size in camera_tables(stock, row['seg_bases']):
+            check(all(b < start or a >= start + size for a, b in runs),
+                  f"{row['key']} range covers a command/register table")
+        row['range_first'], row['range_count'] = len(qranges), len(runs)
+        qranges += [(a, b - a + 1) for a, b in runs]
+
     # DRAM sanity window: must cover every EG .data cell the module dereferences
     # (ResMap/Span/work/qdata pointer cells); runtime pointer VALUES are not
     # EG-static, so the window is a checked bound, not an EG-derived address.
@@ -274,8 +328,9 @@ def main() -> None:
           '    uint32_t z8m1_model[4];     /* PCNN/REFINER: expected Z8M1 word @+0x20 per variant; ARM64: version */',
           '    uint32_t submagic;          /* REFINER: Z8M1 payload magic @+0x18; ARM64: magic @+0x00; PCNN: 0 */',
           '    uint32_t plen_var[4];       /* per-variant payload bytes (0 = use plen) */',
-          '    uint32_t seg_bases[3];     /* QDATA: DSP segment bases in file (loader patches base+0x38) */',
+          '    uint32_t seg_bases[3];     /* QDATA: segment bases (host harness models camera writes) */',
           '    uint32_t seg_count;',
+          '    uint32_t range_first, range_count;   /* QDATA: slice of zf_afm_qranges */',
           '} ZfAfmModel;',
           f'#define ZF_AFM_MODEL_COUNT {len(pcnn_rows) + len(q_rows) + len(REFINER_MODELS) + len(ARM64_MODELS)}u',
           'static const ZfAfmModel zf_afm_models[ZF_AFM_MODEL_COUNT] = {']
@@ -288,22 +343,26 @@ def main() -> None:
     for r in pcnn_rows:
         L.append(f'    {{ ZF_AFM_KIND_PCNN, "{r["label"]}", {_files(r["variants"])}, {len(r["variants"])}u, '
                  f'UINT64_C({r["loaded_va"]:#x}), UINT64_C({r["work_off"]:#x}), UINT64_C({r["nor"]:#x}), '
-                 f'{r["hoff"]:#x}u, {r["plen"]:#x}u, {r["crc"]:#010x}u, 0u, {r["slot"]:#x}u, {_models(r["variants"])}, 0u, {_models([(v[0], r["plen"]) for v in r["variants"]])}, {{ 0u, 0u, 0u }}, 0u }},')
+                 f'{r["hoff"]:#x}u, {r["plen"]:#x}u, {r["crc"]:#010x}u, 0u, {r["slot"]:#x}u, {_models(r["variants"])}, 0u, {_models([(v[0], r["plen"]) for v in r["variants"]])}, {{ 0u, 0u, 0u }}, 0u, 0u, 0u }},')
     for r in q_rows:
         L.append(f'    {{ ZF_AFM_KIND_QDATA, "{r["label"]}", {_files([(f, 0) for f in r["variants"]])}, {len(r["variants"])}u, '
                  f'UINT64_C(0), UINT64_C({r["dst_off"]:#x}), UINT64_C({r["nor"]:#x}), '
                  f'0u, {r["size"]:#x}u, {r["crc"]:#010x}u, {r["head_crc"]:#010x}u, 0u, {{ 0u, 0u, 0u, 0u }}, 0u, {_models([(f, r["size"]) for f in r["variants"]])}, '
-                 f'{{ ' + ', '.join(f'{b:#x}u' for b in r["seg_bases"]) + f' }}, {len(r["seg_bases"])}u }},')
+                 f'{{ ' + ', '.join(f'{b:#x}u' for b in r["seg_bases"]) + f' }}, {len(r["seg_bases"])}u, {r["range_first"]}u, {r["range_count"]}u }},')
     for key, label, slot, submagic, word1c, variants in REFINER_MODELS:
         L.append(f'    {{ ZF_AFM_KIND_REFINER, "{label}", {_files([(v[0], v[1]) for v in variants])}, {len(variants)}u, '
                  f'UINT64_C(0), UINT64_C(0), UINT64_C(0), '
                  f'{word1c:#x}u, {variants[0][2]:#x}u, 0u, 0u, {slot:#x}u, {_models([(v[0], v[1]) for v in variants])}, '
-                 f'{submagic:#x}u, {_models([(v[0], v[2]) for v in variants])}, {{ 0u, 0u, 0u }}, 0u }},')
+                 f'{submagic:#x}u, {_models([(v[0], v[2]) for v in variants])}, {{ 0u, 0u, 0u }}, 0u, 0u, 0u }},')
     for key, label, magic, version, plen, fname in ARM64_MODELS:
         L.append(f'    {{ ZF_AFM_KIND_ARM64, "{label}", {{ "{fname}", "", "", "" }}, 1u, '
                  f'UINT64_C(0), UINT64_C(0), UINT64_C(0), '
                  f'0u, {plen:#x}u, 0u, 0u, 0u, {{ {version:#x}u, 0u, 0u, 0u }}, '
-                 f'{magic:#x}u, {{ {plen:#x}u, 0u, 0u, 0u }}, {{ 0u, 0u, 0u }}, 0u }},')
+                 f'{magic:#x}u, {{ {plen:#x}u, 0u, 0u, 0u }}, {{ 0u, 0u, 0u }}, 0u, 0u, 0u }},')
+    L += ['};', '',
+          '/* QDATA write ranges {offset, bytes}: everything any variant changes against stock. */',
+          f'static const uint32_t zf_afm_qranges[{len(qranges)}][2] = {{']
+    L += [f'    {{ {a:#x}u, {n:#x}u }},' for a, n in qranges]
     L += ['};', '', '#endif', '']
     args.output.write_text('\n'.join(L))
     print(f'wrote {args.output} ({len(pcnn_rows)} PCNN + {len(q_rows)} QDATA rows)')

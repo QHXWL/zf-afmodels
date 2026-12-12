@@ -40,22 +40,61 @@ typedef struct {
     uint32_t z8m1_model[4];     /* PCNN/REFINER: expected Z8M1 word @+0x20 per variant; ARM64: version */
     uint32_t submagic;          /* REFINER: Z8M1 payload magic @+0x18; ARM64: magic @+0x00; PCNN: 0 */
     uint32_t plen_var[4];       /* per-variant payload bytes (0 = use plen) */
-    uint32_t seg_bases[3];     /* QDATA: DSP segment bases in file (loader patches base+0x38) */
+    uint32_t seg_bases[3];     /* QDATA: segment bases (host harness models camera writes) */
     uint32_t seg_count;
+    uint32_t range_first, range_count;   /* QDATA: slice of zf_afm_qranges */
 } ZfAfmModel;
 #define ZF_AFM_MODEL_COUNT 11u
 static const ZfAfmModel zf_afm_models[ZF_AFM_MODEL_COUNT] = {
-    { ZF_AFM_KIND_PCNN, "People 700", { "PCNNP700.BIN", "", "", "" }, 1u, UINT64_C(0xa02813280), UINT64_C(0x0), UINT64_C(0x42070000), 0xf0u, 0x13d9ecu, 0xc571f75au, 0u, 0x5u, { 0x2bcu, 0x0u, 0x0u, 0x0u }, 0u, { 0x13d9ecu, 0x0u, 0x0u, 0x0u }, { 0u, 0u, 0u }, 0u },
-    { ZF_AFM_KIND_PCNN, "Animal 740", { "PCNNP740.BIN", "", "", "" }, 1u, UINT64_C(0xa028132bc), UINT64_C(0x1c0000), UINT64_C(0x42260000), 0xb0u, 0x11c944u, 0x2eceb8fcu, 0u, 0x6u, { 0x2e4u, 0x0u, 0x0u, 0x0u }, 0u, { 0x11c944u, 0x0u, 0x0u, 0x0u }, { 0u, 0u, 0u }, 0u },
-    { ZF_AFM_KIND_PCNN, "Bird 744", { "PCNNP744_V4.BIN", "PCNNP744_V3.BIN", "PCNNP744_V2.BIN", "PCNNP744_V3_CAL.BIN" }, 4u, UINT64_C(0xa02813320), UINT64_C(0x560000), UINT64_C(0x42380000), 0xb0u, 0x178e2eu, 0xd6a044d5u, 0u, 0x0u, { 0x4u, 0x3u, 0x2u, 0x3u }, 0u, { 0x178e2eu, 0x178e2eu, 0x178e2eu, 0x178e2eu }, { 0u, 0u, 0u }, 0u },
-    { ZF_AFM_KIND_PCNN, "Vehicle 750", { "PCNNP750.BIN", "", "", "" }, 1u, UINT64_C(0xa028132d0), UINT64_C(0x2e0000), UINT64_C(0x42500000), 0xb0u, 0x113e7eu, 0xba00c504u, 0u, 0x7u, { 0x2eeu, 0x0u, 0x0u, 0x0u }, 0u, { 0x113e7eu, 0x0u, 0x0u, 0x0u }, { 0u, 0u, 0u }, 0u },
-    { ZF_AFM_KIND_PCNN, "Mode6 754", { "PCNNP754.BIN", "", "", "" }, 1u, UINT64_C(0xa02813334), UINT64_C(0x6e0000), UINT64_C(0x42620000), 0xb0u, 0x1781c6u, 0xa00b1350u, 0u, 0x4u, { 0x2f2u, 0x0u, 0x0u, 0x0u }, 0u, { 0x1781c6u, 0x0u, 0x0u, 0x0u }, { 0u, 0u, 0u }, 0u },
-    { ZF_AFM_KIND_QDATA, "Auto animal", { "QDATA_ANI_V2.BIN", "QDATA_ANI.BIN", "QDATA_ANI_CAL.BIN", "" }, 3u, UINT64_C(0), UINT64_C(0xdf0000), UINT64_C(0x41e4a730), 0u, 0x108770u, 0xf956ee21u, 0xd77e1a8eu, 0u, { 0u, 0u, 0u, 0u }, 0u, { 0x108770u, 0x108770u, 0x108770u, 0x0u }, { 0x33c0u, 0x41780u, 0xc4e00u }, 3u },
-    { ZF_AFM_KIND_QDATA, "Auto vehicle", { "QDATA_VEH_V2.BIN", "QDATA_VEH.BIN", "QDATA_VEH_CAL.BIN", "" }, 3u, UINT64_C(0), UINT64_C(0xc70000), UINT64_C(0x41d4bd80), 0u, 0xfe9b0u, 0xfd956b23u, 0xd77e1a8eu, 0u, { 0u, 0u, 0u, 0u }, 0u, { 0xfe9b0u, 0xfe9b0u, 0xfe9b0u, 0x0u }, { 0x3100u, 0x414c0u, 0xc4700u }, 3u },
-    { ZF_AFM_KIND_REFINER, "Bird refiner (inactive)", { "BIRDNP.BIN", "", "", "" }, 1u, UINT64_C(0), UINT64_C(0), UINT64_C(0), 0x50000u, 0x87bc0u, 0u, 0u, 0x8u, { 0x1u, 0x0u, 0x0u, 0x0u }, 0x4e42385au, { 0x87bc0u, 0x0u, 0x0u, 0x0u }, { 0u, 0u, 0u }, 0u },
-    { ZF_AFM_KIND_REFINER, "Face refiner (inactive)", { "FACENP_V2.BIN", "FACENP.BIN", "", "" }, 2u, UINT64_C(0), UINT64_C(0), UINT64_C(0), 0x50000u, 0xd0780u, 0u, 0u, 0x1u, { 0x2u, 0x1u, 0x0u, 0x0u }, 0x504e385au, { 0xd0780u, 0xcf480u, 0x0u, 0x0u }, { 0u, 0u, 0u }, 0u },
-    { ZF_AFM_KIND_ARM64, "Landmarks (inactive)", { "LAND5MDL.BIN", "", "", "" }, 1u, UINT64_C(0), UINT64_C(0), UINT64_C(0), 0u, 0x7520u, 0u, 0u, 0u, { 0x1u, 0u, 0u, 0u }, 0x354c385au, { 0x7520u, 0u, 0u, 0u }, { 0u, 0u, 0u }, 0u },
-    { ZF_AFM_KIND_ARM64, "Face Re-ID (inactive)", { "FACEMDL_A1A.BIN", "", "", "" }, 1u, UINT64_C(0), UINT64_C(0), UINT64_C(0), 0u, 0x1a060u, 0u, 0u, 0u, { 0x2u, 0u, 0u, 0u }, 0x4146385au, { 0x1a060u, 0u, 0u, 0u }, { 0u, 0u, 0u }, 0u },
+    { ZF_AFM_KIND_PCNN, "People 700", { "PCNNP700.BIN", "", "", "" }, 1u, UINT64_C(0xa02813280), UINT64_C(0x0), UINT64_C(0x42070000), 0xf0u, 0x13d9ecu, 0xc571f75au, 0u, 0x5u, { 0x2bcu, 0x0u, 0x0u, 0x0u }, 0u, { 0x13d9ecu, 0x0u, 0x0u, 0x0u }, { 0u, 0u, 0u }, 0u, 0u, 0u },
+    { ZF_AFM_KIND_PCNN, "Animal 740", { "PCNNP740.BIN", "", "", "" }, 1u, UINT64_C(0xa028132bc), UINT64_C(0x1c0000), UINT64_C(0x42260000), 0xb0u, 0x11c944u, 0x2eceb8fcu, 0u, 0x6u, { 0x2e4u, 0x0u, 0x0u, 0x0u }, 0u, { 0x11c944u, 0x0u, 0x0u, 0x0u }, { 0u, 0u, 0u }, 0u, 0u, 0u },
+    { ZF_AFM_KIND_PCNN, "Bird 744", { "PCNNP744_V4.BIN", "PCNNP744_V3.BIN", "PCNNP744_V2.BIN", "PCNNP744_V3_CAL.BIN" }, 4u, UINT64_C(0xa02813320), UINT64_C(0x560000), UINT64_C(0x42380000), 0xb0u, 0x178e2eu, 0xd6a044d5u, 0u, 0x0u, { 0x4u, 0x3u, 0x2u, 0x3u }, 0u, { 0x178e2eu, 0x178e2eu, 0x178e2eu, 0x178e2eu }, { 0u, 0u, 0u }, 0u, 0u, 0u },
+    { ZF_AFM_KIND_PCNN, "Vehicle 750", { "PCNNP750.BIN", "", "", "" }, 1u, UINT64_C(0xa028132d0), UINT64_C(0x2e0000), UINT64_C(0x42500000), 0xb0u, 0x113e7eu, 0xba00c504u, 0u, 0x7u, { 0x2eeu, 0x0u, 0x0u, 0x0u }, 0u, { 0x113e7eu, 0x0u, 0x0u, 0x0u }, { 0u, 0u, 0u }, 0u, 0u, 0u },
+    { ZF_AFM_KIND_PCNN, "Mode6 754", { "PCNNP754.BIN", "", "", "" }, 1u, UINT64_C(0xa02813334), UINT64_C(0x6e0000), UINT64_C(0x42620000), 0xb0u, 0x1781c6u, 0xa00b1350u, 0u, 0x4u, { 0x2f2u, 0x0u, 0x0u, 0x0u }, 0u, { 0x1781c6u, 0x0u, 0x0u, 0x0u }, { 0u, 0u, 0u }, 0u, 0u, 0u },
+    { ZF_AFM_KIND_QDATA, "Auto animal", { "QDATA_ANI_V2.BIN", "QDATA_ANI.BIN", "QDATA_ANI_CAL.BIN", "" }, 3u, UINT64_C(0), UINT64_C(0xdf0000), UINT64_C(0x41e4a730), 0u, 0x108770u, 0xf956ee21u, 0xd77e1a8eu, 0u, { 0u, 0u, 0u, 0u }, 0u, { 0x108770u, 0x108770u, 0x108770u, 0x0u }, { 0x33c0u, 0x41780u, 0xc4e00u }, 3u, 0u, 19u },
+    { ZF_AFM_KIND_QDATA, "Auto vehicle", { "QDATA_VEH_V2.BIN", "QDATA_VEH.BIN", "QDATA_VEH_CAL.BIN", "" }, 3u, UINT64_C(0), UINT64_C(0xc70000), UINT64_C(0x41d4bd80), 0u, 0xfe9b0u, 0xfd956b23u, 0xd77e1a8eu, 0u, { 0u, 0u, 0u, 0u }, 0u, { 0xfe9b0u, 0xfe9b0u, 0xfe9b0u, 0x0u }, { 0x3100u, 0x414c0u, 0xc4700u }, 3u, 19u, 15u },
+    { ZF_AFM_KIND_REFINER, "Bird refiner (inactive)", { "BIRDNP.BIN", "", "", "" }, 1u, UINT64_C(0), UINT64_C(0), UINT64_C(0), 0x50000u, 0x87bc0u, 0u, 0u, 0x8u, { 0x1u, 0x0u, 0x0u, 0x0u }, 0x4e42385au, { 0x87bc0u, 0x0u, 0x0u, 0x0u }, { 0u, 0u, 0u }, 0u, 0u, 0u },
+    { ZF_AFM_KIND_REFINER, "Face refiner (inactive)", { "FACENP_V2.BIN", "FACENP.BIN", "", "" }, 2u, UINT64_C(0), UINT64_C(0), UINT64_C(0), 0x50000u, 0xd0780u, 0u, 0u, 0x1u, { 0x2u, 0x1u, 0x0u, 0x0u }, 0x504e385au, { 0xd0780u, 0xcf480u, 0x0u, 0x0u }, { 0u, 0u, 0u }, 0u, 0u, 0u },
+    { ZF_AFM_KIND_ARM64, "Landmarks (inactive)", { "LAND5MDL.BIN", "", "", "" }, 1u, UINT64_C(0), UINT64_C(0), UINT64_C(0), 0u, 0x7520u, 0u, 0u, 0u, { 0x1u, 0u, 0u, 0u }, 0x354c385au, { 0x7520u, 0u, 0u, 0u }, { 0u, 0u, 0u }, 0u, 0u, 0u },
+    { ZF_AFM_KIND_ARM64, "Face Re-ID (inactive)", { "FACEMDL_A1A.BIN", "", "", "" }, 1u, UINT64_C(0), UINT64_C(0), UINT64_C(0), 0u, 0x1a060u, 0u, 0u, 0u, { 0x2u, 0u, 0u, 0u }, 0x4146385au, { 0x1a060u, 0u, 0u, 0u }, { 0u, 0u, 0u }, 0u, 0u, 0u },
+};
+
+/* QDATA write ranges {offset, bytes}: everything any variant changes against stock. */
+static const uint32_t zf_afm_qranges[34][2] = {
+    { 0x3680u, 0x672u },
+    { 0x3d50u, 0x2056u },
+    { 0x5e20u, 0x127eu },
+    { 0x70f0u, 0x40feu },
+    { 0xb290u, 0x48fau },
+    { 0xfc30u, 0x48feu },
+    { 0x145d0u, 0x91f2u },
+    { 0x1d910u, 0x121fau },
+    { 0x418a0u, 0x121feu },
+    { 0x53be0u, 0x243feu },
+    { 0x78260u, 0x483fau },
+    { 0xc08e0u, 0x1bffu },
+    { 0xc28e0u, 0x6fu },
+    { 0xc29acu, 0x3u },
+    { 0xc4f20u, 0x121fau },
+    { 0xd7260u, 0x121feu },
+    { 0xe95a0u, 0x1b2feu },
+    { 0x104a80u, 0x1500u },
+    { 0x106280u, 0xcfu },
+    { 0x33c0u, 0x676u },
+    { 0x3a90u, 0x2052u },
+    { 0x5b60u, 0x127eu },
+    { 0x6e30u, 0x40feu },
+    { 0xafd0u, 0x48feu },
+    { 0xf970u, 0x48feu },
+    { 0x14310u, 0x91feu },
+    { 0x1d650u, 0x121fau },
+    { 0x415e0u, 0x121f6u },
+    { 0x53920u, 0x243feu },
+    { 0x77fa0u, 0x483fau },
+    { 0xc0620u, 0x1cd3u },
+    { 0xc47f0u, 0x121feu },
+    { 0xd6b30u, 0x243f5u },
+    { 0xfb1b0u, 0x1ccfu },
 };
 
 #endif

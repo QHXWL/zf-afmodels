@@ -119,6 +119,13 @@ static void populate(void) {
     pristine_qd = malloc(QD_SZ); memcpy(pristine_qd, qd, QD_SZ);
 }
 
+static int jobinit;   /* qdata_jobinit: the camera wrote its addresses before the module ran */
+static uint32_t qdata_opens;
+static void camera_words(uint8_t *ani) {
+    static const uint32_t at[] = { 0x2fc7cu, 0x2fc80u, 0x3002cu, 0x319ecu };   /* seen on hardware */
+    static const uint32_t val[] = { 0x6023d600u, 0x6017d600u, 0x6023d600u, 0x60613600u };
+    for (uint32_t k = 0u; k < 4u; ++k) memcpy(ani + at[k], &val[k], 4);
+}
 static uint64_t model_dst(uint32_t i) {
     const ZfAfmModel *m = &zf_afm_models[i];
     uint64_t base = m->kind == ZF_AFM_KIND_PCNN ? UINT64_C(0x0a00cec000) : UINT64_C(0x0a01800000);
@@ -155,7 +162,7 @@ static void expect_image(const int *opt, uint32_t bird, uint32_t autov) {
         if (d >= WORK_VA && d < WORK_VA + WORK_SZ) memcpy(ew + (d - WORK_VA), p, n);
         else {
             memcpy(eq + (d - QD_VA), p, n);
-            if (zf_afm_models[i].kind == ZF_AFM_KIND_QDATA) {
+            if (zf_afm_models[i].kind == ZF_AFM_KIND_QDATA && !lazy_patch) {
                 for (uint32_t s = 0u; s < zf_afm_models[i].seg_count; ++s) {
                     uint32_t w = (uint32_t)(d + zf_afm_models[i].seg_bases[s]) + 0x40000000u;
                     memcpy(eq + (d - QD_VA) + zf_afm_models[i].seg_bases[s] + 0x38u, &w, 4);
@@ -164,6 +171,7 @@ static void expect_image(const int *opt, uint32_t bird, uint32_t autov) {
         }
         free(p);
     }
+    if (jobinit) camera_words(eq + (model_dst(5) - QD_VA));   /* must have survived */
     if (memcmp(map_va(WORK_VA, WORK_SZ, 0), ew, WORK_SZ) != 0) {
         for (uint64_t k = 0; k < WORK_SZ; ++k) if (map_va(WORK_VA, WORK_SZ, 0)[k] != ew[k]) {
             fprintf(stderr, "work mismatch at +%#llx\n", (unsigned long long)k); break; }
@@ -191,9 +199,7 @@ static void reply_machine(const FxServiceRequest *q, FxServiceReply *r) {
     } else if (sub == FX_MACHINE_WRITE) {
         /* module buffer (misc words) or firmware DRAM areas (QDATA seg patches, #393) */
         uint64_t a = mr.address;
-        assert((a >= NBUF_VA && a < NBUF_VA + nbuf_bytes) ||
-               (a >= WORK_VA && a < WORK_VA + WORK_SZ) ||
-               (a >= QD_VA && a < QD_VA + QD_SZ));
+        assert(a >= NBUF_VA && a < NBUF_VA + nbuf_bytes);   /* never poke live weights */
         memcpy(map_va(mr.address, mr.bytes, 1), &mr.value, mr.bytes);
     } else {
         assert(mr.bytes && mr.bytes <= (1u << 20));
@@ -233,6 +239,16 @@ static void reply_native(uint64_t handle, const FxServiceRequest *q, FxServiceRe
         memmove(d, s, a[2]);
         if ((a[0] >= WORK_VA && a[0] < WORK_VA + WORK_SZ) || (a[0] >= QD_VA && a[0] < QD_VA + QD_SZ)) {
             mark(a[0], a[2], 1); ++writes_to_work;
+            for (uint32_t i = 0u; i < ZF_AFM_MODEL_COUNT; ++i) {
+                const ZfAfmModel *q_ = &zf_afm_models[i];
+                if (q_->kind != ZF_AFM_KIND_QDATA || a[0] < model_dst(i) || a[0] >= model_dst(i) + q_->plen)
+                    continue;
+                uint32_t hit = 0u;                         /* only the generated weight ranges */
+                for (uint32_t g = 0u; g < q_->range_count; ++g)
+                    hit |= a[0] == model_dst(i) + zf_afm_qranges[q_->range_first + g][0] &&
+                           a[2] == zf_afm_qranges[q_->range_first + g][1];
+                assert(hit);
+            }
         }
         r->value[0] = a[0];
     } else if (handle == 101u) {                /* open(path, 0, 0) */
@@ -240,6 +256,7 @@ static void reply_native(uint64_t handle, const FxServiceRequest *q, FxServiceRe
         assert(a[1] == 0u && !strncmp(path, "A:\\FENESTRA\\", 12));
         char host[512]; snprintf(host, sizeof(host), "%s/%s", card_dir, path + 12);
         FILE *f = fopen(host, "rb");
+        if (strstr(path, "QDATA")) ++qdata_opens;
         if (!f) { r->value[0] = UINT64_C(0xffffffff80000010); return; }
         for (int i = 3; i < 8; ++i) if (!fds[i]) { fds[i] = f; r->value[0] = (uint64_t)i; return; }
         abort();
@@ -331,10 +348,24 @@ int main(int argc, char **argv) {
     if (!strcmp(sc, "mismatch")) eg[0x4123d580u - EG_BASE + 4u] ^= 0xffu;   /* wrong firmware */
     if (!strcmp(sc, "small")) fail_big_alloc = 1;
     populate();
+    if (!strcmp(sc, "qdata_jobinit")) { jobinit = 1; camera_words(map_va(model_dst(5), 0x32000u, 1)); }
     if (!strcmp(sc, "unknown")) map_va(model_dst(1) + 0x1000u, 1, 1)[0] ^= 0x5a;
     if (!strcmp(sc, "notloaded")) put32(zf_afm_models[BIRD_INDEX].loaded_va, 0u);
     if (!strcmp(sc, "unknown")) memcpy(pristine_work, map_va(WORK_VA, WORK_SZ, 0), WORK_SZ);
 
+    if (!strncmp(sc, "stop_at:", 8)) {
+        uint32_t at = (uint32_t)strtoul(sc + 8, NULL, 10);
+        for (uint32_t i = 0u; i < at; ++i) step(FX_EVENT_TICK);
+        uint32_t before = writes_to_work;
+        int copying = client.pending && stage == S_COPY;   /* a live copy already issued may land */
+        step(FX_EVENT_STOP);
+        int n = 0;
+        while (stage != S_DISABLED && n < 64) { step(FX_EVENT_TICK); ++n; }
+        assert(stage == S_DISABLED);
+        assert(writes_to_work - before <= (copying ? 1u : 0u));
+        for (int i = 3; i < 8; ++i) assert(!fds[i]);
+        printf("PASS %s\n", sc); return 0;
+    }
     run_idle();
 
     if (!strcmp(sc, "mismatch")) {
@@ -357,6 +388,25 @@ int main(int argc, char **argv) {
         free(pay);
         puts("PASS qdata_mutated"); return 0;
     }
+    if (!strcmp(sc, "qdata_jobinit")) {
+        expect_status(5, M_OPT); expect_status(6, M_OPT);
+        expect_image(all, 0u, 0u);                 /* weights new, camera words untouched */
+        uint32_t opens = qdata_opens, writes = writes_to_work;
+        uint8_t *word = map_va(model_dst(5) + 0x2fc7cu, 4, 1);
+        word[0] ^= 0x5au;                          /* the camera moves a buffer while shooting */
+        event(UI_STATUS, FX_INPUT_ACTIVATE, 0u);
+        run_idle();
+        run_ms(6000u);                             /* no card read, no rewrite, still Optimized */
+        assert(qdata_opens == opens && writes_to_work == writes);
+        expect_status(5, M_OPT);
+        word[0] ^= 0x5au;
+        expect_image(all, 0u, 0u);
+        event(UI_MODELS, FX_INPUT_CHANGE, 0u);
+        run_idle();
+        expect_image(none, 0u, 0u);                /* stock restore keeps them too */
+        expect_status(5, M_STOCK); expect_status(6, M_STOCK);
+        puts("PASS qdata_jobinit"); return 0;
+    }
     if (!strcmp(sc, "qdata_lazy")) {
         for (uint32_t i = 0u; i < ZF_AFM_MODEL_COUNT; ++i) {
             if (i < 7u) expect_status(i, M_OPT);
@@ -365,9 +415,13 @@ int main(int argc, char **argv) {
         expect_image(all, 0u, 0u);
         puts("PASS qdata_lazy"); return 0;
     }
-    if (!strcmp(sc, "apply") || !strcmp(sc, "small")) {
-        if (!strcmp(sc, "small")) assert(stage_bytes == STAGE_SMALL);
-        else assert(stage_bytes >= STAGE_WHOLE);
+    if (!strcmp(sc, "small")) {          /* no staging buffer: nothing is written */
+        assert(fatal == 6u && writes_to_work == 0u);
+        expect_image(none, 0u, 0u);
+        puts("PASS small"); return 0;
+    }
+    if (!strcmp(sc, "apply")) {
+        assert(stage_bytes >= STAGE_WHOLE);
         for (uint32_t i = 0u; i < ZF_AFM_MODEL_COUNT; ++i) {
             if (i < 7u) { expect_status(i, M_OPT); assert(ms[i].watch_n == WATCH_MAX); }
             else expect_status(i, M_STAGED);
@@ -386,10 +440,10 @@ int main(int argc, char **argv) {
     }
     if (!strcmp(sc, "auto_v1")) {
         expect_image(all, 0u, 0u);
-        event(UI_AUTO, FX_INPUT_CHANGE, 1u);
+        event(UI_AUTO, FX_INPUT_CHANGE, 1u);      /* v1 */
         expect_status(5, M_OPT); expect_status(6, M_OPT);
         expect_image(all, 0u, 1u);
-        event(UI_AUTO, FX_INPUT_CHANGE, 0u);
+        event(UI_AUTO, FX_INPUT_CHANGE, 0u);      /* v2 */
         expect_image(all, 0u, 0u);
         puts("PASS auto_v1"); return 0;
     }
@@ -467,12 +521,13 @@ int main(int argc, char **argv) {
         expect_image(all, 0u, 0u);
         puts("PASS notloaded"); return 0;
     }
-    if (!strcmp(sc, "stop")) {
+    if (!strcmp(sc, "stop")) {           /* power-off: nothing is restored */
         expect_image(all, 0u, 0u);
+        uint32_t before = writes_to_work, calls = native_calls;
         step(FX_EVENT_STOP);
-        for (int i = 0; i < 400000 && stage != S_DISABLED; ++i) step(FX_EVENT_TICK);
-        assert(stage == S_DISABLED);
-        expect_image(none, 0u, 0u);
+        for (int i = 0; i < 64; ++i) step(FX_EVENT_TICK);
+        assert(stage == S_DISABLED && writes_to_work == before && native_calls == calls);
+        expect_image(all, 0u, 0u);
         for (int i = 3; i < 8; ++i) assert(!fds[i]);
         puts("PASS stop"); return 0;
     }

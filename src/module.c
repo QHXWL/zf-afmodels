@@ -11,13 +11,21 @@
  *                             file = raw container of identical size
  *
  * Safety rules (see README.md):
- *   - Only writes when the DRAM region CRC equals the stock CRC (or bytes this
- *     module wrote earlier this session; QDATA also accepts the loader-patched
- *     form and runtime-mutated forms proven by sample). Anything else is left alone.
+ *   - Only writes when the DRAM area CRC equals the stock CRC, or bytes this
+ *     module wrote earlier this session. Anything else is left alone. The area
+ *     is the whole payload for PCNN and the weight ranges for QDATA.
  *   - Every card file is fully validated (header, size, CRC32, EOF) before the
  *     first byte reaches the work area; after writing, the region is cleaned
  *     to PoC and re-CRC'd. A failed verify restores stock from SPI-NOR.
- *   - "Stock" (menu) and module STOP restore stock bytes from SPI-NOR.
+ *   - Weights are written from a staging buffer holding the whole file (or the
+ *     stock NOR bytes). Without that buffer nothing is written.
+ *   - QDATA: the camera writes its own addresses into the loaded container, at
+ *     times this module cannot know. It therefore never writes or verifies
+ *     anything outside the ranges some variant changes.
+ *   - "Stock" (menu) restores stock bytes from SPI-NOR.
+ *   - Module STOP (power-off) restores nothing: DRAM is about to be lost, and a
+ *     restore would rewrite live weights while the camera shuts down. It only
+ *     finishes the cache clean of a copy already made and closes an open file.
  *   - A 2 s watchdog re-applies if the firmware re-copies stock weights
  *     (cold resume path; mark-loaded resume does not re-copy — conflict #214).
  * Native helpers are called through declared U64_8 bindings whose 16-byte
@@ -33,7 +41,6 @@
 #define SUB_BYTES       0x10000u   /* module CRC window / TO_MODULE step */
 #define PIECE_BYTES     0x40000u   /* native card read step */
 #define STAGE_WHOLE     0x180000u  /* >= largest file (64 + 0x178E2E) */
-#define STAGE_SMALL     0x10000u   /* fallback when the RTOS heap refuses 1.5 MiB */
 #define MISC_BYTES      0x1000u
 #define ALIGN_BYTES     0x1000u
 #define CLEAN_MAX       0x100000u  /* core.machine cache-range limit */
@@ -43,8 +50,6 @@
 #define WATCH_PERIOD_MS 2000u
 #define UNKNOWN_RETRIES 3u
 #define CARD_NOT_FOUND  0x80000010u
-#define DQ_SAMP_OFF     0xE0000u   /* QDATA discriminating sample (stock != opt, outside observed mutation band) */
-#define DQ_SAMP_LEN     64u
 #define BIRD_VARIANT_COUNT 4u   /* V4 (default), V3, V2, V3_CAL */
 #define AUTO_VARIANT_COUNT 3u   /* v2 (default), v1, v1_CAL */
 #define BIRD_INDEX      2u
@@ -68,9 +73,7 @@ enum {
     S_DET_COPY, S_DET_TOMOD,
     S_F_PATH, S_F_OPEN, S_F_CI, S_F_ZERO, S_F_READ, S_F_DONE, S_F_INV, S_F_TOMOD,
     S_F_EOF_ZERO, S_F_EOF_READ, S_F_EOF_DONE, S_F_CLOSE,
-    S_A_COPY,
-    S_A_OPEN, S_A_CI, S_A_ZERO, S_A_READ, S_A_DONE, S_A_INV, S_A_COPY_CHUNK, S_A_CLOSE,
-    S_CLEAN, S_R_COPY, S_A_PATCH,
+    S_R_STAGE, S_COPY, S_CLEAN,
     S_W_DRAM, S_W_NOR,
     S_M_ROW_UI, S_STATUS_UI,
     S_IDLE, S_WATCH,
@@ -93,7 +96,7 @@ typedef struct {
 
 static FxSdkClient client;
 static uint32_t stage;
-static uint32_t stopping, stop_planned;
+static uint32_t stopping;
 static uint32_t fatal;                 /* 0 or reason code */
 static const char *fatal_text;
 static uint32_t ui_caps, ui_idx;
@@ -151,24 +154,10 @@ static uint64_t work_base, work_cfg, qdata_base;
 static uint32_t work_ok, qdata_ok, work_tried, qdata_tried;
 static ModelState ms[ZF_AFM_MODEL_COUNT];
 
-static uint32_t det_purpose, det_pos, det_crc, dram_crc;
-static uint32_t stock_expected_crc, initial_dram_crc;
+static uint32_t det_purpose, det_pos, det_span, det_crc, dram_crc;
+static uint32_t stock_expected_crc;
 static uint64_t det_src_base;
-static uint32_t patch_idx, patch_purpose;
-static uint8_t det_samp[DQ_SAMP_LEN], stock_samp[DQ_SAMP_LEN], file_samp[DQ_SAMP_LEN];
-static uint32_t det_samp_ok, stock_samp_ok, file_samp_ok;
-static void samp_capture(uint8_t *dst, uint32_t *ok, uint32_t file_off, const uint8_t *data, uint32_t n) {
-    if (file_off < DQ_SAMP_OFF + DQ_SAMP_LEN && file_off + n > DQ_SAMP_OFF) {
-        uint32_t a = file_off < DQ_SAMP_OFF ? DQ_SAMP_OFF : file_off;
-        uint32_t b = file_off + n > DQ_SAMP_OFF + DQ_SAMP_LEN ? DQ_SAMP_OFF + DQ_SAMP_LEN : file_off + n;
-        for (uint32_t i = a; i < b; ++i) dst[i - DQ_SAMP_OFF] = data[i - file_off];
-        *ok = 1u;
-    }
-}
-static int samp_eq(const uint8_t *a, const uint8_t *b) {
-    for (uint32_t i = 0u; i < DQ_SAMP_LEN; ++i) if (a[i] != b[i]) return 0;
-    return 1;
-}
+static uint32_t range_idx, write_purpose;
 static uint32_t restore_status;
 static uint32_t clean_pos, clean_purpose;
 static int32_t fd;
@@ -240,43 +229,38 @@ static uint32_t is_refiner(void) { return M()->kind == ZF_AFM_KIND_REFINER; }
 static uint32_t is_arm64(void) { return M()->kind == ZF_AFM_KIND_ARM64; }
 static uint32_t is_validate_only(void) { return M()->kind >= ZF_AFM_KIND_REFINER; }
 static uint32_t is_qdata(void) { return M()->kind == ZF_AFM_KIND_QDATA; }
-/* DSP loader/job init patches seg_base+0x38 with the segment's DSP-view
- * self-address (uint32_t)VA + 0x40000000, verified on HW 2026-12-12 (#393). */
-static uint32_t qpatch_word(const ZfAfmModel *m, uint32_t seg_base) {
-    /* DSP-view self-address: (uint32_t)ARM_VA + 0x40000000 (HW-verified, #393) */
-    return (uint32_t)(qdata_base + m->dst_off + seg_base) + 0x40000000u;
-}
+/* The module reads, writes and verifies only the areas it owns, its "spans":
+ * the whole payload for PCNN, the weight ranges for QDATA. In a loaded QDATA
+ * blob the camera writes its own buffer addresses outside those ranges. */
+static uint32_t span_count(void) { return is_qdata() ? M()->range_count : 1u; }
+static uint32_t span_off(uint32_t i) { return is_qdata() ? zf_afm_qranges[M()->range_first + i][0] : 0u; }
+static uint32_t span_len(uint32_t i) { return is_qdata() ? zf_afm_qranges[M()->range_first + i][1] : M()->plen; }
 static uint32_t is_stock_crc(uint32_t crc) {
-    /* QDATA DRAM may be in NOR form (seg patches not yet written by job init)
-     * or patched form, depending on when the module pass runs (#393 HW). */
-    return is_qdata() ? (crc == stock_expected_crc || crc == M()->stock_crc)
-                      : (crc == M()->stock_crc);
+    return crc == (is_qdata() ? stock_expected_crc : M()->stock_crc);   /* over the spans */
 }
-/* CRC over a QDATA blob with seg+0x38 words replaced by their patched form. */
-static uint32_t crc_update_qdata(uint32_t c, uint32_t file_off, const uint8_t *p, uint32_t n,
-                                 const ZfAfmModel *m) {
-    uint32_t pos = 0u;
-    while (pos < n) {
-        uint32_t off = file_off + pos;
-        uint32_t take = n - pos;
-        const uint8_t *src = p + pos;
-        uint8_t pwbuf[4];
-        for (uint32_t i = 0u; i < m->seg_count; ++i) {
-            uint32_t pw = m->seg_bases[i] + 0x38u;
-            if (off >= pw && off < pw + 4u) {
-                uint32_t w = qpatch_word(m, m->seg_bases[i]);
-                pwbuf[0] = (uint8_t)w; pwbuf[1] = (uint8_t)(w >> 8);
-                pwbuf[2] = (uint8_t)(w >> 16); pwbuf[3] = (uint8_t)(w >> 24);
-                src = pwbuf + (off - pw);
-                if (take > pw + 4u - off) take = pw + 4u - off;
-                break;
-            }
-            if (pw > off && pw < off + take) take = pw - off;
-        }
-        c = crc_update(c, src, take);
-        pos += take;
+/* CRC of the parts of one file window that fall inside the spans (windows come
+ * in file order and the spans are sorted). */
+static uint32_t crc_update_spans(uint32_t c, uint32_t file_off, const uint8_t *p, uint32_t n) {
+    for (uint32_t i = 0u; i < span_count(); ++i) {
+        uint32_t a = span_off(i), b = a + span_len(i);
+        if (a < file_off) a = file_off;
+        if (b > file_off + n) b = file_off + n;
+        if (a < b) c = crc_update(c, p + (a - file_off), b - a);
     }
     return c;
+}
+/* Offset of 8-byte watch sample k (1..31), spread evenly through the spans.
+ * A span too small to hold one maps to offset 0, which never differs from NOR. */
+static uint32_t watch_sample_off(uint32_t k) {
+    uint32_t i, total = 0u, pos, off, first, end;
+    for (i = 0u; i < span_count(); ++i) total += span_len(i);
+    pos = (uint32_t)((uint64_t)total * k / 32u);
+    for (i = 0u; pos >= span_len(i); ++i) pos -= span_len(i);
+    first = (span_off(i) + 7u) & ~7u;
+    end = (span_off(i) + span_len(i)) & ~7u;
+    if (end < first + 8u) return 0u;
+    off = (span_off(i) + pos) & ~7u;
+    return off < first ? first : off > end - 8u ? end - 8u : off;
 }
 static uint32_t file_total(void) { uint32_t ep = eff_plen(M(), variant_of(cur)); return (is_pcnn() || is_refiner()) ? ZF_AFM_Z8M1_HEADER + ep : ep; }
 static uint32_t payload_skip(void) { return (is_pcnn() || is_refiner()) ? ZF_AFM_Z8M1_HEADER : 0u; }
@@ -420,19 +404,19 @@ static void finish_model(uint32_t status) {
 }
 static void start_detect(uint32_t purpose) {
     crc_init();
-    det_purpose = purpose; det_pos = 0u; det_crc = 0xFFFFFFFFu;
-    if (purpose == DET_STOCK_EXPECT) stock_samp_ok = 0u;
-    else det_samp_ok = 0u;
-    det_src_base = (purpose == DET_STOCK_EXPECT) ? M()->nor_va : ms[cur].dst;
+    det_purpose = purpose; det_span = 0u; det_pos = 0u; det_crc = 0xFFFFFFFFu;
+    det_src_base = (purpose == DET_STOCK_EXPECT) ? M()->nor_va + M()->hoff : ms[cur].dst;
     stage = S_DET_COPY;
 }
-static void start_patch(uint32_t purpose) {
-    patch_idx = 0u; patch_purpose = purpose;
-    stage = S_A_PATCH;
+/* The staging buffer holds the bytes to write (DET_VERIFY_APPLY: the card file,
+ * DET_VERIFY_RESTORE: the NOR copy). */
+static void start_write(uint32_t purpose) {
+    range_idx = 0u; write_purpose = purpose;
+    stage = S_COPY;
 }
 static void start_restore(uint32_t status_after) {
     restore_status = status_after;
-    stage = S_R_COPY;
+    stage = S_R_STAGE;
 }
 static void start_clean(uint32_t purpose) {
     clean_pos = 0u; clean_purpose = purpose;
@@ -444,43 +428,25 @@ static void start_watch_setup(void) {
 }
 static void start_file(void) {
     crc_init();
-    file_samp_ok = 0u;
     f_variant = variant_of(cur);
     f_total = file_total(); f_pos = 0u; f_err = 0u; f_crc = 0xFFFFFFFFu; f_expect_crc = 0u;
     stage = S_F_PATH;
 }
-static uint32_t whole_staged(void) { return stage_bytes >= f_total; }
-static uint32_t piece_len(void) { return min_u32(min_u32(PIECE_BYTES, stage_bytes), f_total - f_pos); }
-static uint64_t piece_addr(void) { return stage_addr + (whole_staged() ? f_pos : 0u); }
+static uint32_t piece_len(void) { return min_u32(PIECE_BYTES, f_total - f_pos); }
+static uint64_t piece_addr(void) { return stage_addr + f_pos; }
 
 static void after_initial_detect(void) {
-    const ZfAfmModel *m = M();
-    dram_crc = det_crc;
-    if (is_qdata()) {
-        if (det_purpose == DET_INITIAL) {
-            initial_dram_crc = det_crc;
-            if (want_opt && !stopping && ms[cur].applied_crc && det_crc == ms[cur].applied_crc &&
-                ms[cur].applied_variant == variant_of(cur)) { start_watch_setup(); return; }
-            start_detect(DET_STOCK_EXPECT);
-            return;
-        }
+    if (det_purpose == DET_INITIAL) {
+        dram_crc = det_crc;
+        if (want_opt && ms[cur].applied_crc && dram_crc == ms[cur].applied_crc &&
+            ms[cur].applied_variant == variant_of(cur)) { start_watch_setup(); return; }
+        if (is_qdata()) { start_detect(DET_STOCK_EXPECT); return; }
+    } else {
         stock_expected_crc = det_crc;
-        dram_crc = initial_dram_crc;   /* downstream compares against live DRAM CRC */
-        if (!want_opt || stopping) {
-            if (is_stock_crc(initial_dram_crc)) finish_model(M_STOCK);
-            else start_restore(M_STOCK);
-            return;
-        }
-        start_file();
-        return;
     }
-    if (!want_opt || stopping) {
-        if (dram_crc == m->stock_crc) { ms[cur].applied_crc = 0u; finish_model(M_STOCK); }
+    if (!want_opt) {
+        if (is_stock_crc(dram_crc)) { ms[cur].applied_crc = 0u; finish_model(M_STOCK); }
         else start_restore(M_STOCK);
-        return;
-    }
-    if (ms[cur].applied_crc && dram_crc == ms[cur].applied_crc && ms[cur].applied_variant == variant_of(cur)) {
-        start_watch_setup();
         return;
     }
     start_file();
@@ -493,24 +459,14 @@ static void decide_apply(void) {
         return;
     }
     if (is_validate_only()) { finish_model(M_STAGED); return; }
-    if (stopping || !want_opt) { finish_model(is_stock_crc(dram_crc) ? M_STOCK : ms[cur].status); return; }
+    if (!want_opt) { finish_model(is_stock_crc(dram_crc) ? M_STOCK : ms[cur].status); return; }
     if (dram_crc == f_expect_crc) {
         ms[cur].applied_crc = f_expect_crc; ms[cur].applied_variant = f_variant;
         start_watch_setup();
         return;
     }
-    if (is_qdata() && det_samp_ok && file_samp_ok && samp_eq(det_samp, file_samp)) {
-        /* DRAM holds our optimized bytes + runtime job-init patches (#393 HW):
-         * re-baseline the applied CRC to the mutated form. */
-        ms[cur].applied_crc = dram_crc; ms[cur].applied_variant = f_variant;
-        start_watch_setup();
-        return;
-    }
-    if (is_stock_crc(dram_crc) ||
-        (is_qdata() && det_samp_ok && stock_samp_ok && samp_eq(det_samp, stock_samp)) ||
-        (ms[cur].applied_crc && dram_crc == ms[cur].applied_crc)) {
-        if (whole_staged()) { stage = S_A_COPY; }
-        else { f_pos = 0u; stage = S_A_OPEN; }
+    if (is_stock_crc(dram_crc) || (ms[cur].applied_crc && dram_crc == ms[cur].applied_crc)) {
+        start_write(DET_VERIFY_APPLY);
         return;
     }
     finish_model(M_UNKNOWN);
@@ -519,10 +475,6 @@ static void after_verify(void) {
     if (det_purpose == DET_VERIFY_APPLY) {
         if (det_crc == f_expect_crc) {
             ms[cur].applied_crc = f_expect_crc; ms[cur].applied_variant = f_variant;
-            start_watch_setup();
-        } else if (is_qdata() && det_samp_ok && file_samp_ok && samp_eq(det_samp, file_samp)) {
-            /* runtime job-init mutated tile fields after our write (#393 HW) */
-            ms[cur].applied_crc = det_crc; ms[cur].applied_variant = f_variant;
             start_watch_setup();
         } else {
             start_restore(M_VERIFY);
@@ -562,9 +514,8 @@ static void consume_file_bytes(uint32_t file_off, uint32_t n) {
             return;
         }
     }
-    samp_capture(file_samp, &file_samp_ok, file_off, mbuf, n);
-    if (skip < n) f_crc = is_qdata() ? crc_update_qdata(f_crc, file_off + skip, mbuf + skip, n - skip, m)
-                                     : crc_update(f_crc, mbuf + skip, n - skip);
+    if (is_qdata()) f_crc = crc_update_spans(f_crc, file_off, mbuf, n);
+    else if (skip < n) f_crc = crc_update(f_crc, mbuf + skip, n - skip);
 }
 static void file_complete(void) {
     uint32_t got = f_crc ^ 0xFFFFFFFFu;
@@ -627,8 +578,6 @@ static void on_reply(const FxServiceModule *api, const FxServiceReply *r) {
             stage_bytes = (uint32_t)(buf_bytes - (stage_addr - buf_addr));
             stage_bytes &= ~(uint32_t)(ALIGN_BYTES - 1u);
             stage = S_UI_QUERY;
-        } else if (stage_bytes != STAGE_SMALL) {
-            stage_bytes = STAGE_SMALL;     /* retry smaller */
         } else { fatal = 6u; fatal_text = "No native RAM for staging"; stage = S_UI_QUERY; }
         break;
     case S_UI_QUERY:
@@ -677,17 +626,12 @@ static void on_reply(const FxServiceModule *api, const FxServiceReply *r) {
         stage = S_DET_TOMOD;
         break;
     case S_DET_TOMOD: {
-        uint32_t n = min_u32(SUB_BYTES, m->plen - det_pos);
+        uint32_t n = min_u32(SUB_BYTES, span_len(det_span) - det_pos);
         if (res != FX_OK) { finish_model(M_ADDR); break; }
-        if (det_purpose == DET_STOCK_EXPECT) {
-            det_crc = crc_update_qdata(det_crc, det_pos, mbuf, n, m);
-            samp_capture(stock_samp, &stock_samp_ok, det_pos, mbuf, n);
-        } else {
-            det_crc = crc_update(det_crc, mbuf, n);
-            samp_capture(det_samp, &det_samp_ok, det_pos, mbuf, n);
-        }
+        det_crc = crc_update(det_crc, mbuf, n);
         det_pos += n;
-        if (det_pos < m->plen) { stage = S_DET_COPY; break; }
+        if (det_pos >= span_len(det_span)) { det_pos = 0u; ++det_span; }
+        if (det_span < span_count()) { stage = S_DET_COPY; break; }
         det_crc ^= 0xFFFFFFFFu;
         if (det_purpose == DET_INITIAL || det_purpose == DET_STOCK_EXPECT) after_initial_detect();
         else after_verify();
@@ -753,43 +697,18 @@ static void on_reply(const FxServiceModule *api, const FxServiceReply *r) {
         decide_apply();
         break;
 
-    case S_A_COPY:
-        if (res != FX_OK) { start_restore(M_IOERR); break; }
-        if (is_qdata()) start_patch(DET_VERIFY_APPLY);
-        else start_clean(DET_VERIFY_APPLY);
+    case S_R_STAGE:
+        if (res != FX_OK) finish_model(M_RESTORE_FAIL);
+        else start_write(DET_VERIFY_RESTORE);
         break;
-    case S_A_OPEN:
-        fd = (int32_t)(uint32_t)r->value[0];
-        if (res != FX_OK || fd < 0) { finish_model(M_IOERR); break; }   /* nothing written yet */
-        fd_open = 1u; stage = S_A_CI;
-        break;
-    case S_A_CI:
-        if (res != FX_OK) { f_err = M_IOERR; stage = S_A_CLOSE; } else stage = S_A_ZERO;
-        break;
-    case S_A_ZERO:
-        if (res != FX_OK) { f_err = M_IOERR; stage = S_A_CLOSE; } else stage = S_A_READ;
-        break;
-    case S_A_READ:
-        if (res != FX_OK || (uint32_t)r->value[0] != 0u) { f_err = M_IOERR; stage = S_A_CLOSE; }
-        else stage = S_A_DONE;
-        break;
-    case S_A_DONE:
-        if (res != FX_OK || (uint32_t)r->value[0] != f_piece) { f_err = M_IOERR; stage = S_A_CLOSE; }
-        else stage = S_A_INV;
-        break;
-    case S_A_INV:
-        if (res != FX_OK) { f_err = M_IOERR; stage = S_A_CLOSE; } else stage = S_A_COPY_CHUNK;
-        break;
-    case S_A_COPY_CHUNK:
-        if (res != FX_OK) { f_err = M_IOERR; stage = S_A_CLOSE; break; }
-        f_pos += f_piece;
-        stage = (f_pos < f_total) ? S_A_CI : S_A_CLOSE;
-        break;
-    case S_A_CLOSE:
-        fd_open = 0u;
-        /* Partial writes are possible here: verify decides, restore on mismatch. */
-        if (is_qdata()) start_patch(DET_VERIFY_APPLY);
-        else start_clean(DET_VERIFY_APPLY);
+    case S_COPY:
+        if (res != FX_OK) {
+            if (write_purpose == DET_VERIFY_RESTORE) finish_model(M_RESTORE_FAIL);
+            else start_restore(M_IOERR);
+            break;
+        }
+        if (++range_idx < span_count()) break;            /* next span */
+        start_clean(write_purpose);
         break;
 
     case S_CLEAN:
@@ -798,27 +717,12 @@ static void on_reply(const FxServiceModule *api, const FxServiceReply *r) {
         if (clean_pos < m->plen) break;
         start_detect(clean_purpose);
         break;
-    case S_R_COPY:
-        if (res != FX_OK) { finish_model(M_RESTORE_FAIL); break; }
-        if (is_qdata()) start_patch(DET_VERIFY_RESTORE);
-        else start_clean(DET_VERIFY_RESTORE);
-        break;
-    case S_A_PATCH:
-        if (res != FX_OK) {
-            if (patch_purpose == DET_VERIFY_RESTORE) finish_model(M_RESTORE_FAIL);
-            else start_restore(M_IOERR);
-            break;
-        }
-        if (++patch_idx < M()->seg_count) break;   /* next submit patches next segment */
-        start_clean(patch_purpose);
-        break;
-
     case S_W_DRAM:
         if (res != FX_OK) { finish_model(M_OPT); break; }
         w_dram = r->value[0]; stage = S_W_NOR;
         break;
     case S_W_NOR: {
-        uint32_t off = (uint32_t)(((uint64_t)m->plen * w_k / 32u) & ~(uint64_t)7u);
+        uint32_t off = watch_sample_off(w_k);
         if (res == FX_OK && r->value[0] != w_dram && ms[cur].watch_n < WATCH_MAX) {
             ms[cur].watch_off[ms[cur].watch_n] = off;
             ms[cur].watch_val[ms[cur].watch_n] = w_dram;
@@ -834,7 +738,7 @@ static void on_reply(const FxServiceModule *api, const FxServiceReply *r) {
         stage = S_PASS_NEXT;
         break;
     case S_STATUS_UI:
-        stage = stopping ? S_DISABLED : S_IDLE;
+        stage = S_IDLE;
         break;
 
     case S_IDLE:
@@ -882,13 +786,6 @@ static void on_reply(const FxServiceModule *api, const FxServiceReply *r) {
 static int resolve(void) {
     for (uint32_t guard = 0u; guard < 64u; ++guard) {
         if (stage == S_PASS_NEXT) {
-            if (stopping && !stop_planned) {
-                stop_planned = 1u;
-                want_opt = 0u;
-                pass_mask = 0u; pass_cursor = 0u;
-                for (uint32_t i = 0u; i < ZF_AFM_MODEL_COUNT; ++i)
-                    if (ms[i].applied_crc || ms[i].status == M_VERIFY) pass_mask |= 1u << i;
-            }
             while (pass_cursor < ZF_AFM_MODEL_COUNT && !(pass_mask & (1u << pass_cursor))) ++pass_cursor;
             if (pass_cursor >= ZF_AFM_MODEL_COUNT) {
                 pass_mask = 0u; pass_active = 0u;
@@ -908,7 +805,7 @@ static int resolve(void) {
                 return 1;
             }
             if (is_validate_only()) {
-                if (!want_opt || stopping) { finish_model(M_STOCK); return 1; }
+                if (!want_opt) { finish_model(M_STOCK); return 1; }
                 start_file();
                 return 1;
             }
@@ -978,10 +875,10 @@ static void submit(const FxServiceModule *api) {
     case S_M_STATUS_UI: (void)submit_ui(api, UI_STATUS); break;
 
     case S_DET_COPY:
-        (void)native_call(api, ZF_AFM_FN_MEMCPY, scratch_addr, det_src_base + det_pos,
-                          min_u32(SUB_BYTES, m->plen - det_pos), 0u);
+        (void)native_call(api, ZF_AFM_FN_MEMCPY, scratch_addr, det_src_base + span_off(det_span) + det_pos,
+                          min_u32(SUB_BYTES, span_len(det_span) - det_pos), 0u);
         break;
-    case S_DET_TOMOD: (void)to_module(api, scratch_addr, min_u32(SUB_BYTES, m->plen - det_pos)); break;
+    case S_DET_TOMOD: (void)to_module(api, scratch_addr, min_u32(SUB_BYTES, span_len(det_span) - det_pos)); break;
 
     case S_F_PATH: {
         uint32_t pos = append_str((char *)mbuf, 0u, 64u, "A:\\FENESTRA\\");
@@ -991,30 +888,24 @@ static void submit(const FxServiceModule *api) {
         break;
     }
     case S_F_OPEN:
-    case S_A_OPEN:
         (void)native_call(api, ZF_AFM_FN_OPEN, misc_addr, 0u, 0u, 0u);
         break;
     case S_F_CI:
-    case S_A_CI:
         f_piece = piece_len();
         (void)mach_op(api, FX_MACHINE_CLEAN_INVALIDATE, piece_addr(), (uint32_t)align_up(f_piece, data_line));
         break;
     case S_F_READ:
-    case S_A_READ:
         (void)native_call(api, ZF_AFM_FN_READ, (uint64_t)(uint32_t)fd, piece_addr(), f_piece, misc_addr + MISC_DONE_OFF);
         break;
     case S_F_ZERO:
-    case S_A_ZERO:
     case S_F_EOF_ZERO:
         (void)mach_op_value(api, FX_MACHINE_WRITE, misc_addr + MISC_DONE_OFF, 4u, 0u);
         break;
     case S_F_DONE:
-    case S_A_DONE:
     case S_F_EOF_DONE:
         (void)mach_op(api, FX_MACHINE_READ, misc_addr + MISC_DONE_OFF, 4u);
         break;
     case S_F_INV:
-    case S_A_INV:
         (void)mach_op(api, FX_MACHINE_INVALIDATE, piece_addr(), (uint32_t)align_up(f_piece, data_line));
         break;
     case S_F_TOMOD: (void)to_module(api, piece_addr() + f_sub, min_u32(SUB_BYTES, f_piece - f_sub)); break;
@@ -1022,35 +913,26 @@ static void submit(const FxServiceModule *api) {
         (void)native_call(api, ZF_AFM_FN_READ, (uint64_t)(uint32_t)fd, misc_addr + MISC_EOF_OFF, 1u, misc_addr + MISC_DONE_OFF);
         break;
     case S_F_CLOSE:
-    case S_A_CLOSE:
         (void)native_call(api, ZF_AFM_FN_CLOSE, (uint64_t)(uint32_t)fd, 0u, 0u, 0u);
         break;
 
-    case S_A_COPY:
-        (void)native_call(api, ZF_AFM_FN_MEMCPY, ms[cur].dst, stage_addr + payload_skip(), m->plen, 0u);
+    case S_R_STAGE:
+        (void)native_call(api, ZF_AFM_FN_MEMCPY, stage_addr, m->nor_va + m->hoff, m->plen, 0u);
         break;
-    case S_A_COPY_CHUNK: {
-        uint32_t skip = (f_pos < payload_skip()) ? payload_skip() - f_pos : 0u;
-        uint32_t at = f_pos + skip - payload_skip();
-        (void)native_call(api, ZF_AFM_FN_MEMCPY, ms[cur].dst + at, stage_addr + skip, f_piece - skip, 0u);
+    case S_COPY: {
+        uint64_t src = stage_addr + (write_purpose == DET_VERIFY_APPLY ? payload_skip() : 0u);
+        uint32_t off = span_off(range_idx);
+        (void)native_call(api, ZF_AFM_FN_MEMCPY, ms[cur].dst + off, src + off, span_len(range_idx), 0u);
         break;
     }
     case S_CLEAN:
         (void)mach_op(api, FX_MACHINE_CLEAN, ms[cur].dst + clean_pos, min_u32(CLEAN_MAX, m->plen - clean_pos));
         break;
-    case S_A_PATCH: {
-        uint32_t sb = m->seg_bases[patch_idx];
-        (void)mach_op_value(api, FX_MACHINE_WRITE, ms[cur].dst + sb + 0x38u, 4u, qpatch_word(m, sb));
-        break;
-    }
-    case S_R_COPY:
-        (void)native_call(api, ZF_AFM_FN_MEMCPY, ms[cur].dst, m->nor_va + m->hoff, m->plen, 0u);
-        break;
     case S_W_DRAM:
-        (void)mach_op(api, FX_MACHINE_READ, ms[cur].dst + (((uint64_t)m->plen * w_k / 32u) & ~(uint64_t)7u), 8u);
+        (void)mach_op(api, FX_MACHINE_READ, ms[cur].dst + watch_sample_off(w_k), 8u);
         break;
     case S_W_NOR:
-        (void)mach_op(api, FX_MACHINE_READ, m->nor_va + m->hoff + (((uint64_t)m->plen * w_k / 32u) & ~(uint64_t)7u), 8u);
+        (void)mach_op(api, FX_MACHINE_READ, m->nor_va + m->hoff + watch_sample_off(w_k), 8u);
         break;
 
     case S_M_ROW_UI: (void)submit_ui(api, UI_ROW0 + cur); break;
@@ -1068,6 +950,14 @@ static void submit(const FxServiceModule *api) {
     }
 }
 
+/* STOP on Zf comes only from power-off (SYSCTL event 8). Start nothing new:
+ * finish the cache clean of a live copy already made, close an open card file
+ * (or let an aborted .sel operation close its own), then stay disabled. */
+static void stop_advance(void) {
+    if (stage == S_CLEAN || stage == S_SEL_LOAD || stage == S_SEL_SAVE) return;
+    stage = fd_open ? S_F_CLOSE : S_DISABLED;
+}
+
 int fenestra_module_entry(const FxModuleServices *base) {
     if (!base || base->bytes != sizeof(FxServiceModule)) return 1;
     const FxServiceModule *api = (const FxServiceModule *)base;
@@ -1078,12 +968,6 @@ int fenestra_module_entry(const FxModuleServices *base) {
     if (api->event == FX_EVENT_STOP && !stopping) {
         stopping = 1u;
         if (stage == S_SEL_LOAD || stage == S_SEL_SAVE) (void)zf_sel_abort(&sel);
-        /* No native writes possible yet: nothing to restore. */
-        if (!buf_handle) {
-            if (!client.pending) stage = S_DISABLED;
-        } else if (!client.pending && (stage == S_IDLE || stage == S_WATCH)) {
-            start_pass(0u);
-        }
     }
 
     if (client.pending) {
@@ -1106,15 +990,12 @@ int fenestra_module_entry(const FxModuleServices *base) {
                         start_pass(m);
                     }
                 }
-                if (stopping && stage == S_IDLE) start_pass(0u);
-                if (stopping && !buf_handle) stage = S_DISABLED;
             }
         } else {
             on_reply(api, &reply);
-            if (stopping && !buf_handle && stage < S_PASS_NEXT) stage = S_DISABLED;
-            if (stopping && (stage == S_IDLE || stage == S_WATCH)) start_pass(0u);
         }
     }
+    if (stopping && !client.pending) stop_advance();
     if (stage == S_DISABLED || client.pending) return 0;
     if (resolve()) submit(api);
     return 0;
