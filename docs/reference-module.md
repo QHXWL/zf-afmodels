@@ -9,8 +9,7 @@ for tasks see [How-to](howto-build-test-stage.md).
 | Role | Repository |
 |---|---|
 | This module | [QHXWL/zf-afmodels](https://github.com/QHXWL/zf-afmodels) |
-| Weights fork (parent of this module's data) | [QHXWL/expeed7-models](https://github.com/QHXWL/expeed7-models) |
-| Weights upstream (parent of the fork) | [YCX81/expeed7-models](https://github.com/YCX81/expeed7-models) |
+| Weights upstream (parent repo) | [YCX81/expeed7-models](https://github.com/YCX81/expeed7-models) — weights ship in this repo's release as `optimized_models.zip` |
 | Fenestra runtime + builder (parent tree) | WonderLantern Fenestra / Fenestra-link81 (`host/build_sdk_module.py`, profile `zf-c301`) |
 
 Weights are **not** in this repository (upstream has no license file). Copy

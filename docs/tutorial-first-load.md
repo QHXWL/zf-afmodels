@@ -10,10 +10,9 @@ menu reports the optimized models active. Takes about five minutes.
 - An exFAT SD card with a `FENESTRA` folder
 - This repo's release `.wlm` (or a local build — see the
   [How-to](howto-build-test-stage.md))
-- Optimized weights from the fork:
-  [QHXWL/expeed7-models](https://github.com/QHXWL/expeed7-models)
-  (`optimized_models/` tree; upstream parent:
-  [YCX81/expeed7-models](https://github.com/YCX81/expeed7-models))
+- Optimized weights from the parent repo
+  [YCX81/expeed7-models](https://github.com/YCX81/expeed7-models)
+  (`optimized_models/` tree), or the `optimized_models.zip` release asset
 
 ## Step 1: Copy the module and weights to the card
 

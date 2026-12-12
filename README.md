@@ -1,8 +1,10 @@
 # Optimized AF subject models (`zf-afmodels.wlm`) — Nikon Zf C3.01
 
+> **Parent repository:** [YCX81/expeed7-models](https://github.com/YCX81/expeed7-models) — source of the optimized weights this module loads. This module is the first camera loader for them (upstream ships host benchmarks only). Weights are in the [v0.2.0 release](https://github.com/QHXWL/zf-afmodels/releases/tag/v0.2.0) as `optimized_models.zip`, or directly from the parent repo.
+
 Fenestra `.wlm` module that loads the optimized EXPEED 7 subject-detection
 weights from [YCX81/expeed7-models](https://github.com/YCX81/expeed7-models)
-(our fork: [QHXWL/expeed7-models](https://github.com/QHXWL/expeed7-models))
+(parent: [YCX81/expeed7-models](https://github.com/YCX81/expeed7-models))
 into the Zf's DRAM weight copies — no firmware bytes are changed.
 **Weights are not bundled in this repository** (upstream has no license
 file); download them from the fork/upstream `optimized_models/` tree.
@@ -11,14 +13,39 @@ This is a card-loaded Fenestra module for the Nikon Zf C3.01 (link81 core). It s
 
 > **Status: hardware-tested (partial).** Host simulation (18 scenarios, ASan/UBSan) passes; on a real Zf (2026-12-12) the five PCNN models and both NeuPro QDATA detectors apply and persist (`Optimized 7/11` on the module menu; FXP2 DRAM reads confirm optimized bytes + loader seg-patch words). Still open: whether the NPU re-reads the DRAM copies per inference (AF behaviour test), and the refiner models remain validate-only (no firmware consumer exists). See [Limits](#limits).
 
-## Parent repositories
+## Key highlights
 
-| Role | Repository |
+- **Hardware-verified weight swap** (2026-12-12): all 5 PCNN detectors + both NeuPro Auto detectors apply and persist on a real Zf — module menu `Optimized 7/11`, FXP2 DRAM reads byte-identical to optimized+patched expected (VEH: 0 diffs over the full container).
+- **Zero firmware modification:** only the DRAM copies Nikon already loads are overwritten; Stock toggle / module STOP restores NOR bytes instantly.
+- **Fail-safe gates:** whole-file Z8M1 validation (magic/version/slot/model/CRCs/EOF), write-only-over-known-bytes, post-write CRC verify with auto-restore, 2 s watchdog re-apply.
+- **QDATA loader-patch emulation:** replicates the DSP loader's per-segment patch words and tolerates runtime job-init mutation of tile fields (both found by hardware diffing).
+- **Refiners honestly inactive:** BIRDNP/FACENP/ARM64 models are validated but not applied — stock firmware has no consumer for them on Zf or Z8.
+
+## Repository layout
+
+```
+zf-afmodels/
+├── src/                    module.c, generated payload header, .sel engine
+├── tools/                  generate_payload.py (EG-derived constants)
+├── tests/                  host harness (18 scenarios, ASan/UBSan) + runner
+├── optimized_models/       weights layout (ipu/ neupro_s/ arm64/) — see its README; weights ship in the release zip, not in git
+├── benchmarks/             hardware-verification probe reports (2026-12-12)
+└── docs/                   tutorial / how-to / reference / explanation
+```
+
+## Hardware verification (2026-12-12)
+
+| Check | Result |
 |---|---|
-| This module | [QHXWL/zf-afmodels](https://github.com/QHXWL/zf-afmodels) |
-| Weights fork (direct parent of the model files) | [QHXWL/expeed7-models](https://github.com/QHXWL/expeed7-models) |
-| Weights upstream (parent of the fork) | [YCX81/expeed7-models](https://github.com/YCX81/expeed7-models) |
-| Fenestra runtime + builder (parent tree) | WonderLantern Fenestra / Fenestra-link81 (`host/build_sdk_module.py`, profile `zf-c301`) |
+| PCNN 700/740/744-V4/750/754 DRAM windows | optimized payloads, persistent across sessions (FXP2 reads) |
+| QDATA VEH full-region diff vs optimized+patched | **0 differing bytes** |
+| QDATA ANI full-region diff | only seg patch words + 478 runtime-mutated tile bytes (job-init writes) |
+| Module menu | `Optimized 7/11, 4 staged inactive` |
+| Host suite | 18 scenarios pass (ASan/UBSan), package validates |
+
+Evidence: [benchmarks/2026-12-12-hw-first-run/](benchmarks/2026-12-12-hw-first-run/README.md).
+Still open: whether the NPU re-reads DRAM copies per inference (AF behaviour test).
+
 
 The optimized weights live in the fork above and are **not** bundled here
 (upstream has no license file). This module is the camera loader for them:

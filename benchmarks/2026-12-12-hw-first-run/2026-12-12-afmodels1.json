@@ -1,0 +1,132 @@
+{
+  "probe": "afmodels-apply-check",
+  "date": "2026-12-12",
+  "hello": {
+    "model": "Nikon Zf",
+    "firmware": "C 3.01",
+    "protocol": 2,
+    "capabilities": 355,
+    "job_control": true,
+    "privileged_backend": true
+  },
+  "identity": {
+    "schema": 1,
+    "firmware_code": 301,
+    "application_sha256": "6891edd22d9a40042e4718480d29082682bbd12aea172c51f4f164b97f74fe08"
+  },
+  "rtos_status_error": "'RtosDebug' object has no attribute 'status'",
+  "bases": {
+    "work_base_ptr_cell": "0xa00200000",
+    "cfg_ptr": "0xa009e0000",
+    "cfg_off": "0xaec000",
+    "work": "0xa00cec000",
+    "qdata_base": "0xa01800000"
+  },
+  "resmap": {
+    "700": {
+      "row": 0,
+      "rid": 700,
+      "type": 3,
+      "span_idx": 0,
+      "loaded": 1
+    },
+    "740": {
+      "row": 3,
+      "rid": 740,
+      "type": 3,
+      "span_idx": 3,
+      "loaded": 1
+    },
+    "750": {
+      "row": 4,
+      "rid": 750,
+      "type": 3,
+      "span_idx": 4,
+      "loaded": 1
+    },
+    "744": {
+      "row": 8,
+      "rid": 744,
+      "type": 3,
+      "span_idx": 8,
+      "loaded": 1
+    },
+    "754": {
+      "row": 9,
+      "rid": 754,
+      "type": 3,
+      "span_idx": 9,
+      "loaded": 1
+    }
+  },
+  "pcnn": {
+    "700": {
+      "dst": "0xa00cec0f0",
+      "head_matches_stock": false,
+      "head_matches_optimized": true,
+      "tail_matches_stock": true,
+      "tail_matches_optimized": true,
+      "head_live_hex": "8040007080443c4c60000c2000000000",
+      "stock_head_hex": "8040007080443c4c60000c2000000000",
+      "opt_head_hex": "8040007080443c4c60000c2000000000"
+    },
+    "740": {
+      "dst": "0xa00eac0b0",
+      "head_matches_stock": false,
+      "head_matches_optimized": true,
+      "tail_matches_stock": true,
+      "tail_matches_optimized": true,
+      "head_live_hex": "8040007080443c4c60000c2000000000",
+      "stock_head_hex": "8040007080443c4c60000c2000000000",
+      "opt_head_hex": "8040007080443c4c60000c2000000000"
+    },
+    "744": {
+      "dst": "0xa0124c0b0",
+      "head_matches_stock": false,
+      "head_matches_optimized": true,
+      "tail_matches_stock": true,
+      "tail_matches_optimized": true,
+      "head_live_hex": "8040007080443c4c60000c2000000000",
+      "stock_head_hex": "8040007080443c4c60000c2000000000",
+      "opt_head_hex": "8040007080443c4c60000c2000000000"
+    },
+    "750": {
+      "dst": "0xa00fcc0b0",
+      "head_matches_stock": false,
+      "head_matches_optimized": true,
+      "tail_matches_stock": true,
+      "tail_matches_optimized": true,
+      "head_live_hex": "8040007080443c4c60000c2000000000",
+      "stock_head_hex": "8040007080443c4c60000c2000000000",
+      "opt_head_hex": "8040007080443c4c60000c2000000000"
+    },
+    "754": {
+      "dst": "0xa013cc0b0",
+      "head_matches_stock": false,
+      "head_matches_optimized": true,
+      "tail_matches_stock": true,
+      "tail_matches_optimized": true,
+      "head_live_hex": "8040007080443c4c60000c2000000000",
+      "stock_head_hex": "8040007080443c4c60000c2000000000",
+      "opt_head_hex": "8040007080443c4c60000c2000000000"
+    }
+  },
+  "qdata": {
+    "ANI": {
+      "dst": "0xa025f0000",
+      "window_matches_stock": true,
+      "window_matches_optimized_v2": false,
+      "live_hex": "10db030060db03000000000000000000",
+      "stock_hex": "10db030060db03000000000000000000",
+      "opt_hex": "10db030060db03000000000000000000"
+    },
+    "VEH": {
+      "dst": "0xa02470000",
+      "window_matches_stock": true,
+      "window_matches_optimized_v2": false,
+      "live_hex": "10db030060db03000000000000000000",
+      "stock_hex": "10db030060db03000000000000000000",
+      "opt_hex": "10db030060db03000000000000000000"
+    }
+  }
+}

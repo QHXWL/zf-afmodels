@@ -10,8 +10,9 @@ This module is built against the Fenestra SDK headers (WonderLantern/Fenestra, C
 with the same permission). Those headers are not included here; they keep their own license and
 attribution. The module's state machine follows the pattern of the Fenestra Zf C 3.01 modules.
 
-Weights are **not** included in this repository. The optimized model files come from
-YCX81/expeed7-models (fork: QHXWL/expeed7-models), which has no license file; users supply
+Weights are **not** tracked in this repository's git history. The optimized model files come from
+the parent repository YCX81/expeed7-models (also attached to the GitHub release as
+`optimized_models.zip`), which has no license file; users supply
 their own copies. No rights to Nikon firmware, trademarks, or third-party materials are
 granted. The project is not affiliated with or endorsed by Nikon, YCX81, or the Fenestra
 authors, and none of them have reviewed this module.

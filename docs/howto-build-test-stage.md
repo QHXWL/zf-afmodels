@@ -12,9 +12,9 @@ is the shorter path.
 - Stock Zf C3.01 EG payload you extracted yourself (`--eg` /
   `ZF_EG`; default `../zf-fw/firmware/qemu-inputs/eg2110_030100.bi`).
 - AArch64 cross toolchain (`aarch64-linux-gnu-gcc`) on `PATH`.
-- Optimized weights from the fork
-  ([QHXWL/expeed7-models](https://github.com/QHXWL/expeed7-models)
-  `optimized_models/`) for the host tests and card staging.
+- Optimized weights from the parent repo
+  ([YCX81/expeed7-models](https://github.com/YCX81/expeed7-models)
+  `optimized_models/`, or the release zip) for tests and card staging.
 - Hardware: Zf C3.01 with Fenestra link81 core installed, exFAT card.
 
 ## Build

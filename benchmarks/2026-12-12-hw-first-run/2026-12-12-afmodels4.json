@@ -1,0 +1,194 @@
+{
+  "hello": {
+    "model": "Nikon Zf",
+    "firmware": "C 3.01",
+    "capabilities": 355
+  },
+  "work": "0xa00cec000",
+  "qbase": "0xa01800000",
+  "pcnn": {
+    "700": {
+      "head_opt": true,
+      "mid_opt": true,
+      "head_stock": false
+    },
+    "744": {
+      "head_opt": true,
+      "mid_opt": true,
+      "head_stock": false
+    }
+  },
+  "qdata": {
+    "ANI": {
+      "segwords": [
+        {
+          "base": "0x33c0",
+          "live": "0x425f33c0",
+          "expected": "0x425f33c0",
+          "match": true
+        },
+        {
+          "base": "0x41780",
+          "live": "0x42631780",
+          "expected": "0x42631780",
+          "match": true
+        },
+        {
+          "base": "0xc4e00",
+          "live": "0x426b4e00",
+          "expected": "0x426b4e00",
+          "match": true
+        }
+      ],
+      "ndiff_vs_opt_patched": 478,
+      "diff_ranges": [
+        [
+          "0x2fc70",
+          "0x2fc70"
+        ],
+        [
+          "0x2fc74",
+          "0x2fc75"
+        ],
+        [
+          "0x2fc7d",
+          "0x2fc83"
+        ],
+        [
+          "0x2ffed",
+          "0x2ffef"
+        ],
+        [
+          "0x3002d",
+          "0x3002f"
+        ],
+        [
+          "0x3006d",
+          "0x3006f"
+        ],
+        [
+          "0x300ad",
+          "0x300af"
+        ],
+        [
+          "0x30229",
+          "0x3022b"
+        ],
+        [
+          "0x30240",
+          "0x30240"
+        ],
+        [
+          "0x30248",
+          "0x30249"
+        ],
+        [
+          "0x30269",
+          "0x3026b"
+        ],
+        [
+          "0x3086d",
+          "0x3086f"
+        ],
+        [
+          "0x308ad",
+          "0x308af"
+        ],
+        [
+          "0x308ed",
+          "0x308ef"
+        ],
+        [
+          "0x3092d",
+          "0x3092f"
+        ],
+        [
+          "0x30aa8",
+          "0x30aab"
+        ],
+        [
+          "0x30ac0",
+          "0x30ac0"
+        ],
+        [
+          "0x30ac8",
+          "0x30ac9"
+        ],
+        [
+          "0x30ae9",
+          "0x30aeb"
+        ],
+        [
+          "0x310ed",
+          "0x310ef"
+        ],
+        [
+          "0x3112c",
+          "0x3112f"
+        ],
+        [
+          "0x3116c",
+          "0x3116f"
+        ],
+        [
+          "0x311ac",
+          "0x311af"
+        ],
+        [
+          "0x31328",
+          "0x3132b"
+        ],
+        [
+          "0x31340",
+          "0x31340"
+        ],
+        [
+          "0x31348",
+          "0x31349"
+        ],
+        [
+          "0x31369",
+          "0x3136b"
+        ],
+        [
+          "0x3196d",
+          "0x3196f"
+        ],
+        [
+          "0x319ad",
+          "0x319af"
+        ],
+        [
+          "0x319ed",
+          "0x319ef"
+        ]
+      ],
+      "faults": []
+    },
+    "VEH": {
+      "segwords": [
+        {
+          "base": "0x3100",
+          "live": "0x42473100",
+          "expected": "0x42473100",
+          "match": true
+        },
+        {
+          "base": "0x414c0",
+          "live": "0x424b14c0",
+          "expected": "0x424b14c0",
+          "match": true
+        },
+        {
+          "base": "0xc4700",
+          "live": "0x42534700",
+          "expected": "0x42534700",
+          "match": true
+        }
+      ],
+      "ndiff_vs_opt_patched": 0,
+      "diff_ranges": [],
+      "faults": []
+    }
+  }
+}

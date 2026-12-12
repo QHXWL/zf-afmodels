@@ -1,0 +1,106 @@
+{
+  "work": "0xa00cec000",
+  "qbase": "0xa01800000",
+  "pcnn_windows": {
+    "700": {
+      "head": {
+        "stock": false,
+        "opt": true
+      },
+      "mid": {
+        "stock": false,
+        "opt": true
+      },
+      "tail-128": {
+        "stock": true,
+        "opt": true
+      }
+    },
+    "740": {
+      "head": {
+        "stock": false,
+        "opt": true
+      },
+      "mid": {
+        "stock": false,
+        "opt": true
+      },
+      "tail-128": {
+        "stock": true,
+        "opt": true
+      }
+    },
+    "744": {
+      "head": {
+        "stock": false,
+        "opt": true
+      },
+      "mid": {
+        "stock": false,
+        "opt": true
+      },
+      "tail-128": {
+        "stock": true,
+        "opt": true
+      }
+    },
+    "750": {
+      "head": {
+        "stock": false,
+        "opt": true
+      },
+      "mid": {
+        "stock": false,
+        "opt": true
+      },
+      "tail-128": {
+        "stock": true,
+        "opt": true
+      }
+    },
+    "754": {
+      "head": {
+        "stock": false,
+        "opt": true
+      },
+      "mid": {
+        "stock": false,
+        "opt": true
+      },
+      "tail-128": {
+        "stock": true,
+        "opt": true
+      }
+    }
+  },
+  "qdata_windows": {
+    "ANI": {
+      "diffwin": {
+        "stock": true,
+        "opt": false
+      },
+      "mid": {
+        "stock": true,
+        "opt": false
+      },
+      "tail-128": {
+        "stock": true,
+        "opt": true
+      }
+    },
+    "VEH": {
+      "diffwin": {
+        "stock": true,
+        "opt": false
+      },
+      "mid": {
+        "stock": true,
+        "opt": false
+      },
+      "tail-128": {
+        "stock": true,
+        "opt": true
+      }
+    }
+  }
+}
