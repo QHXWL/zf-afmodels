@@ -11,6 +11,26 @@ This is a card-loaded Fenestra module for the Nikon Zf C3.01 (link81 core). It s
 
 > **Status: hardware-tested (partial).** Host simulation (18 scenarios, ASan/UBSan) passes; on a real Zf (2026-12-12) the five PCNN models and both NeuPro QDATA detectors apply and persist (`Optimized 7/11` on the module menu; FXP2 DRAM reads confirm optimized bytes + loader seg-patch words). Still open: whether the NPU re-reads the DRAM copies per inference (AF behaviour test), and the refiner models remain validate-only (no firmware consumer exists). See [Limits](#limits).
 
+## Parent repositories
+
+| Role | Repository |
+|---|---|
+| This module | [QHXWL/zf-afmodels](https://github.com/QHXWL/zf-afmodels) |
+| Weights fork (direct parent of the model files) | [QHXWL/expeed7-models](https://github.com/QHXWL/expeed7-models) |
+| Weights upstream (parent of the fork) | [YCX81/expeed7-models](https://github.com/YCX81/expeed7-models) |
+| Fenestra runtime + builder (parent tree) | WonderLantern Fenestra / Fenestra-link81 (`host/build_sdk_module.py`, profile `zf-c301`) |
+
+The optimized weights live in the fork above and are **not** bundled here
+(upstream has no license file). This module is the camera loader for them:
+no loader existed upstream (YCX81's Fenestra-Z8 port is emulation-only).
+
+## Documentation
+
+- [Tutorial: first load](docs/tutorial-first-load.md) — copy to card, boot, confirm `Optimized 7/11`
+- [How-to: build, test, stage](docs/howto-build-test-stage.md) — build via the Fenestra tree, run the 18-scenario host suite, stage and verify
+- [Reference: module](docs/reference-module.md) — model table, file-validation rules, menu controls, status texts
+- [Explanation: how it works](docs/explanation-how-it-works.md) — DRAM-overwrite design, QDATA seg-patch discovery, runtime-mutation handling, trade-offs
+
 ## How it works
 
 | Model | Stock loader | DRAM destination | Card file |
