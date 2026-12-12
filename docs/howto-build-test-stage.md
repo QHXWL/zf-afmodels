@@ -6,31 +6,26 @@ is the shorter path.
 
 ## Prerequisites
 
-- Fenestra Zf tree with `host/build_sdk_module.py` (profile `zf-c301`);
-  default `../zf-fw/repos/fenestra/Fenestra-link81`, override with
-  `FENESTRA_LINK81`.
-- Stock Zf C3.01 EG payload you extracted yourself (`--eg` /
-  `ZF_EG`; default `../zf-fw/firmware/qemu-inputs/eg2110_030100.bi`).
-- AArch64 cross toolchain (`aarch64-linux-gnu-gcc`) on `PATH`.
-- Optimized weights from the parent repo
-  ([YCX81/expeed7-models](https://github.com/YCX81/expeed7-models)
-  `optimized_models/`, or the release zip) for tests and card staging.
+- git and Python 3.11 or later.
+- AArch64 compiler: `aarch64-linux-gnu-gcc`, or `clang` + `ld.lld`
+  (`./install.sh --install-deps` installs the first).
+- Fenestra SDK and optimized weights: `install.sh` downloads both
+  (`.deps/`, `.weights/`).
+- Optional, for the simulation tests: the stock Zf C3.01 EG payload you
+  extracted yourself (`--eg=PATH`).
 - Hardware: Zf C3.01 with Fenestra link81 core installed, exFAT card.
 
 ## Build
 
-> **One-command path:** `./install.sh` from the repo root pulls the parent
-> repo (YCX81/expeed7-models, sparse), stages + builds, runs the test
-> suite, and with `--card=/Volumes/<card>` also installs module + weights
-> to the card. The manual steps below are exactly what it runs.
-
+> **One-command path:** `./install.sh` from the repo root does all of this;
+> add `--card=/Volumes/<card>` to install. The manual steps below follow it.
 
 The Fenestra builder requires in-tree source and output directories, so
 stage `src/` into the Fenestra tree first (same pattern as the other
 QHXWL module repos):
 
 ```sh
-export FENESTRA_LINK81=../zf-fw/repos/fenestra/Fenestra-link81
+export FENESTRA_LINK81=.deps/Fenestra
 
 # regenerate the payload header from your EG (optional; committed header is current)
 python3 tools/generate_payload.py \
@@ -41,7 +36,6 @@ mkdir -p $FENESTRA_LINK81/modules/zf-afmodels
 cp src/module.c src/zf_afmodels_payload.h src/zf_sel.h \
    $FENESTRA_LINK81/modules/zf-afmodels/
 
-PATH="/path/to/aarch64/toolchain/bin:$PATH" \
 python3 $FENESTRA_LINK81/host/build_sdk_module.py \
   $FENESTRA_LINK81/modules/zf-afmodels/module.c \
   --id zf-afmodels --target zf-c301 --optimize s \
@@ -68,7 +62,7 @@ print(validate_package(p, bytes.fromhex(
 ## Test
 
 ```sh
-ZF_AFMODELS_WEIGHTS=../zf-fw/repos/re-and-models/expeed7-models/optimized_models \
+ZF_AFMODELS_WEIGHTS=.weights/expeed7-models/optimized_models \
 python3 -m unittest tests.test_zf_afmodels_module -v
 ```
 
@@ -83,7 +77,7 @@ RAM, not-loaded, STOP restore, preimage mismatch), plus header-regen and
 
 ```sh
 C="/Volumes/<card>/FENESTRA"
-W=path/to/expeed7-models/optimized_models   # from the fork
+W=.weights/expeed7-models/optimized_models
 
 cp -X build/zf-afmodels-wlm/zf-afmodels.wlm "$C/"
 for f in PCNNP700 PCNNP740 PCNNP744_V4 PCNNP744_V3 PCNNP744_V2 PCNNP744_V3_CAL PCNNP750 PCNNP754; do

@@ -1,9 +1,9 @@
 """Host simulation and .wlm build tests for zf-afmodels.wlm.
 
 Inputs (skipped when absent):
-  * Fenestra tree   $FENESTRA_LINK81 (default: ../zf-fw/repos/fenestra/Fenestra-link81)
+  * Fenestra tree   $FENESTRA_LINK81 (default: .deps/Fenestra, fetched by install.sh)
   * stock Zf EG     $ZF_EG (default: ../zf-fw/firmware/qemu-inputs/eg2110_030100.bi)
-  * optimized weights $ZF_AFMODELS_WEIGHTS (default: ../zf-fw/repos/re-and-models/expeed7-models/optimized_models, else /tmp/expeed7-models/optimized_models)
+  * optimized weights $ZF_AFMODELS_WEIGHTS (default: .weights/, fetched by install.sh)
 """
 from __future__ import annotations
 
@@ -16,23 +16,13 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 FENESTRA = Path(os.environ.get(
-    "FENESTRA_LINK81", ROOT.parent / "zf-fw" / "repos" / "fenestra" / "Fenestra-link81"))
+    "FENESTRA_LINK81", ROOT / ".deps" / "Fenestra"))
 EG = Path(os.environ.get(
     "ZF_EG", ROOT.parent / "zf-fw" / "firmware" / "qemu-inputs" / "eg2110_030100.bi"))
 
 
-def _weights_default():
-    env = os.environ.get("ZF_AFMODELS_WEIGHTS")
-    if env:
-        return Path(env)
-    for cand in (ROOT.parent / "zf-fw" / "repos" / "re-and-models" / "expeed7-models" / "optimized_models",
-                 Path("/tmp/expeed7-models/optimized_models")):
-        if (cand / "ipu" / "PCNNP700.BIN").is_file():
-            return cand
-    return Path("/tmp/expeed7-models/optimized_models")
-
-
-WEIGHTS = _weights_default()
+WEIGHTS = Path(os.environ.get(
+    "ZF_AFMODELS_WEIGHTS", ROOT / ".weights" / "expeed7-models" / "optimized_models"))
 CARD_FILES = {
     'PCNNP700.BIN': 'ipu/PCNNP700.BIN', 'PCNNP740.BIN': 'ipu/PCNNP740.BIN',
     'PCNNP744_V4.BIN': 'ipu/PCNNP744_V4.BIN',
@@ -108,10 +98,6 @@ class ZfAfModelsTest(unittest.TestCase):
 
     def test_wlm_build(self):
         env = dict(os.environ)
-        for bdir in (Path('/Users/sager/GitHub/.toolchains/aarch64-unknown-linux-gnu/bin'),
-                     Path('/Users/sager/GitHub/.toolchains/binutils-2.42/bin')):
-            if bdir.is_dir():
-                env['PATH'] = f'{bdir}:{env.get("PATH", "")}'
         if not (shutil.which('clang', path=env['PATH']) and shutil.which('ld.lld', path=env['PATH'])) and \
            not shutil.which('aarch64-linux-gnu-gcc', path=env['PATH']):
             self.skipTest('AArch64 cross-toolchain unavailable')

@@ -12,13 +12,13 @@ menu reports the optimized models active. Takes about five minutes.
   [How-to](howto-build-test-stage.md))
 - Optimized weights from the parent repo
   [YCX81/expeed7-models](https://github.com/YCX81/expeed7-models)
-  (`optimized_models/` tree), or the `optimized_models.zip` release asset
+  (`optimized_models/` tree; `./install.sh` downloads it into `.weights/`)
 
 ## Step 1: Copy the module and weights to the card
 
 ```sh
 C="/Volumes/<card>/FENESTRA"
-W=path/to/expeed7-models/optimized_models
+W=.weights/expeed7-models/optimized_models
 
 cp -X build/zf-afmodels-wlm/zf-afmodels.wlm "$C/"
 for f in PCNNP700 PCNNP740 PCNNP744_V4 PCNNP750 PCNNP754; do

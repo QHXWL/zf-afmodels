@@ -2,7 +2,8 @@ build/
 __pycache__/
 *.o
 *.elf
-# model weights are never bundled (supplied by the user from the expeed7-models fork)
+# model weights are never bundled (install.sh downloads them from the parent repo)
 *.BIN
 *.bin
 .weights/
+.deps/

@@ -1,13 +1,20 @@
 # Optimized AF subject models (`zf-afmodels.wlm`) — Nikon Zf C3.01
 
-> **Parent repository:** [YCX81/expeed7-models](https://github.com/YCX81/expeed7-models) — source of the optimized weights this module loads. This module is the first camera loader for them (upstream ships host benchmarks only). Weights are in the [v0.2.0 release](https://github.com/QHXWL/zf-afmodels/releases/tag/v0.2.0) as `optimized_models.zip`, or directly from the parent repo.
+> **Parent repository:** [YCX81/expeed7-models](https://github.com/YCX81/expeed7-models), the source of the optimized weights this module loads. Weights are **not** included in this repository or its releases (the parent has no license file); `install.sh` downloads them from the parent.
 
-Fenestra `.wlm` module that loads the optimized EXPEED 7 subject-detection
-weights from [YCX81/expeed7-models](https://github.com/YCX81/expeed7-models)
-(parent: [YCX81/expeed7-models](https://github.com/YCX81/expeed7-models))
-into the Zf's DRAM weight copies — no firmware bytes are changed.
-**Weights are not bundled in this repository** (upstream has no license
-file); download them from the fork/upstream `optimized_models/` tree.
+## Install
+
+```sh
+git clone https://github.com/QHXWL/zf-afmodels
+cd zf-afmodels
+./install.sh --install-deps --card="/Volumes/<card>"
+```
+
+This installs the AArch64 compiler if it is missing, downloads and verifies the
+models from the parent repo, downloads the Fenestra SDK, builds the module,
+runs the tests and copies everything to the card. Leave out `--card` to build
+only. The card needs the Fenestra link81 core already installed. Run
+`./install.sh --help` for all options.
 
 This is a card-loaded Fenestra module for the Nikon Zf C3.01 (link81 core). It swaps the EXPEED 7 subject-detection networks for the "optimized" weights from [YCX81/expeed7-models](https://github.com/YCX81/expeed7-models). The Nikon firmware bytes in SPI-NOR are not changed. The module only rewrites the copies that the firmware places in DRAM at boot.
 
@@ -28,7 +35,7 @@ zf-afmodels/
 ├── src/                    module.c, generated payload header, .sel engine
 ├── tools/                  generate_payload.py (EG-derived constants)
 ├── tests/                  host harness (18 scenarios, ASan/UBSan) + runner
-├── optimized_models/       weights layout (ipu/ neupro_s/ arm64/) — see its README; weights ship in the release zip, not in git
+├── optimized_models/       weights layout (ipu/ neupro_s/ arm64/) — see its README; `install.sh` downloads the weights from the parent repo
 ├── benchmarks/             hardware-verification probe reports (2026-12-12)
 └── docs/                   tutorial / how-to / reference / explanation
 ```
@@ -47,8 +54,8 @@ Evidence: [benchmarks/2026-12-12-hw-first-run/](benchmarks/2026-12-12-hw-first-r
 Still open: whether the NPU re-reads DRAM copies per inference (AF behaviour test).
 
 
-The optimized weights live in the fork above and are **not** bundled here
-(upstream has no license file). This module is the camera loader for them:
+The optimized weights live in the parent repo and are **not** bundled here
+(it has no license file). This module is the camera loader for them:
 no loader existed upstream (YCX81's Fenestra-Z8 port is emulation-only).
 
 ## Documentation
@@ -162,29 +169,15 @@ These points have not been verified yet:
 
 ## Build and test
 
-**Quick path:** `./install.sh` pulls the parent repo (YCX81/expeed7-models, sparse), builds, tests, and optionally installs to a card (`--card=/Volumes/<card>`).
-
-Requires a Fenestra Zf tree (for `host/build_sdk_module.py` and SDK headers;
-default `../zf-fw/repos/fenestra/Fenestra-link81`, override with
-`FENESTRA_LINK81`) and the stock Zf C3.01 EG (override with `--eg`/`ZF_EG`).
-
 ```sh
-export FENESTRA_LINK81=../zf-fw/repos/fenestra/Fenestra-link81
-python3 tools/generate_payload.py \
-  --eg ../zf-fw/firmware/qemu-inputs/eg2110_030100.bi \
-  --output src/zf_afmodels_payload.h
+./install.sh                                    # download, build, test
+./install.sh --eg=/path/to/eg2110_030100.bi     # also run the firmware simulation
+```
 
-# builder requires in-tree source+output: stage src/ into the Fenestra tree first
-mkdir -p $FENESTRA_LINK81/modules/zf-afmodels
-cp src/module.c src/zf_afmodels_payload.h src/zf_sel.h $FENESTRA_LINK81/modules/zf-afmodels/
-PATH="/Users/sager/GitHub/.toolchains/aarch64-unknown-linux-gnu/bin:$PATH" \
-python3 $FENESTRA_LINK81/host/build_sdk_module.py \
-  $FENESTRA_LINK81/modules/zf-afmodels/module.c \
-  --id zf-afmodels --target zf-c301 --optimize s \
-  --output-dir $FENESTRA_LINK81/build/zf-afmodels-wlm
-cp $FENESTRA_LINK81/build/zf-afmodels-wlm/zf-afmodels.wlm build/
+The simulation tests need the stock Zf C3.01 EG payload, which you extract
+yourself; without it they are skipped. The manual steps are in the
+[How-to](docs/howto-build-test-stage.md).
 
-
-The test harness (`tests/zf_afmodels_harness.c`) builds a simulated work area and DSP area from the stock EG and fakes `core.machine`, `core.memory`, the native helpers and the UI. It runs 16 scenarios under ASan/UBSan, and in each one it compares both areas byte for byte with the expected image.
+The test harness (`tests/zf_afmodels_harness.c`) builds a simulated work area and DSP area from the stock EG and fakes `core.machine`, `core.memory`, the native helpers and the UI. It runs 18 scenarios under ASan/UBSan, and in each one it compares both areas byte for byte with the expected image.
 
 The scenarios are: apply, small buffer, bird v2, auto v1, bad slot word, bad refiner, qdata lazy-patch timing, qdata runtime-mutated band, stock toggle, watchdog re-apply, corrupt file, file too long, short QDATA, missing file, unknown RAM, not loaded yet, stop, and preimage mismatch.

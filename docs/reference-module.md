@@ -9,11 +9,11 @@ for tasks see [How-to](howto-build-test-stage.md).
 | Role | Repository |
 |---|---|
 | This module | [QHXWL/zf-afmodels](https://github.com/QHXWL/zf-afmodels) |
-| Weights upstream (parent repo) | [YCX81/expeed7-models](https://github.com/YCX81/expeed7-models) — weights ship in this repo's release as `optimized_models.zip` |
-| Fenestra runtime + builder (parent tree) | WonderLantern Fenestra / Fenestra-link81 (`host/build_sdk_module.py`, profile `zf-c301`) |
+| Weights upstream (parent repo) | [YCX81/expeed7-models](https://github.com/YCX81/expeed7-models) — weights are downloaded from it by `install.sh` |
+| Fenestra runtime + builder (parent tree) | [WonderLantern/Fenestra](https://github.com/WonderLantern/Fenestra) commit `67ca45f` (`host/build_sdk_module.py`, profile `zf-c301`) |
 
 Weights are **not** in this repository (upstream has no license file). Copy
-them from the fork's `optimized_models/` tree to the card (see
+them from the parent's `optimized_models/` tree to the card (see
 [Tutorial](tutorial-first-load.md)).
 
 ## Models and variants
@@ -109,5 +109,5 @@ any model whose sampled DRAM words revert to stock.
 `zf-afmodels.wlm`, target `zf-c301`, identity
 `6891edd22d9a40042e4718480d29082682bbd12aea172c51f4f164b97f74fe08`
 (stock EG payload SHA-256 without CRC) — loads only on Zf C3.01 with the
-Fenestra link81 core. Current release: **v0.2.0, 23,450 B,
+Fenestra link81 core. Current release: **v0.3.0, 23,450 B,
 SHA-256 `2f4a7f2e…`** (see `SHA256SUMS.txt` in the release).

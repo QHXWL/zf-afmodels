@@ -29,7 +29,7 @@ import zlib
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-DEFAULT_EG = Path('/Users/sager/GitHub/zf-fw/firmware/qemu-inputs/eg2110_030100.bi')
+DEFAULT_EG = HERE.parent.parent / 'zf-fw/firmware/qemu-inputs/eg2110_030100.bi'
 
 EG_BASE = 0x40160000
 DATA_VMA = 0x0A02808000
